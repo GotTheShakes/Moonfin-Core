@@ -123,6 +123,8 @@ import '../../widgets/focus/can_claim_initial_focus.dart';
 import '../../widgets/focus/context_action.dart';
 import '../../widgets/focus/context_menu_sheet.dart';
 import '../../widgets/live_tv/incomplete_recording.dart';
+import '../../widgets/live_tv/shared_recording_warning.dart';
+import '../../../data/services/recording_owners_service.dart';
 import '../../widgets/focus/dpad_list_tile.dart';
 import '../../widgets/focus/focusable_button.dart';
 import '../../widgets/focus/menu_action_row.dart';
@@ -134,6 +136,7 @@ import '../../../playback/known_defects.dart';
 import '../../../playback/server_shuffle_queue.dart';
 import '../../../syncplay/syncplay_manager.dart';
 import '../../../watch_party/silo_watch_party_manager.dart';
+import '../livetv/recording_from_start.dart';
 import '../watch_party/silo_watch_party_screen.dart';
 import '../watch_party/watch_together_route.dart';
 import '../../../util/audio_labels.dart';
@@ -255,6 +258,22 @@ void _deleteItemInBackground(
   );
 }
 
+/// For a Live TV recording other users also own, asks the shared warning
+/// instead of the generic delete confirmation. Null when it isn't a shared
+/// recording, so the caller shows today's confirmation. Any item is asked
+/// about, since a finished recording comes back as an Episode, Movie or Video;
+/// the plugin only names owners for recordings.
+Future<bool?> _confirmSharedRecordingDelete(
+  BuildContext context,
+  AggregatedItem item,
+) async {
+  if (item.isFolder || item.type == 'Playlist') return null;
+  if (!ownersCoverServer(item.serverId)) return null;
+  final others = await freshOtherOwners(OwnedKind.item, item.id);
+  if (others.isEmpty || !context.mounted) return null;
+  return confirmSharedDelete(context, others);
+}
+
 Future<bool> _showDeleteConfirmationDialog(
   BuildContext context, {
   required String title,
@@ -306,6 +325,10 @@ class ItemDetailScreen extends StatefulWidget {
   /// own backdrop and theme music.
   final bool quickLook;
 
+  /// The item as the card that opened this page held it, drawn while the full
+  /// item loads. A link or a reload has none and loads by id alone.
+  final AggregatedItem? cardItem;
+
   const ItemDetailScreen({
     super.key,
     required this.itemId,
@@ -315,6 +338,7 @@ class ItemDetailScreen extends StatefulWidget {
     this.contextSeasonId,
     this.quickLook = false,
     this.libraryId,
+    this.cardItem,
   });
 
   @override
@@ -341,6 +365,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
   String? _lastFocusedBackdropItemId;
   String? _lastDetailBackdropKey;
   String? _lastDetailItemId;
+  bool _showedCardCopy = false;
   final GlobalKey<NouveauDetailContentState> _nouveauContentKey =
       GlobalKey<NouveauDetailContentState>();
   final Map<String, String> _focusedPrimaryBackdropUrlCache =
@@ -372,6 +397,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
       mdbListRepository: GetIt.instance<MdbListRepository>(),
       tmdbRepository: GetIt.instance<TmdbRepository>(),
       libraryId: widget.libraryId,
+      cardItem: widget.cardItem,
     );
     _viewModel.seerrOnlyTitle = widget.seerrTitle;
     _viewModel.addListener(_onChanged);
@@ -529,6 +555,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
       });
       return;
     }
+    _maybeLoadParentCollections();
     if (item != null) {
       final useTrackBackdrop = usesFirstTrackBackdrop(item, _viewModel.tracks);
       final backdropKey = detailBackdropKey(_backgroundService, item);
@@ -554,7 +581,23 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
           _onBackdropItemFocused(_viewModel.tracks.first);
         }
       }
-      if (_lastDetailItemId != item.id) {
+      if (_viewModel.isCardCopy) {
+        _showedCardCopy = true;
+      } else if (_showedCardCopy) {
+        _showedCardCopy = false;
+        // The card copy's content clears the play-button target on its way
+        // out, after the full item's content has claimed it.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              _viewModel.state == ItemDetailState.ready &&
+              !PlatformDetection.useMobileUi &&
+              _initialContentFocusNode != null) {
+            NavigationLayout.focusDetailsPlayButtonNotifier.value =
+                _initialContentFocusNode;
+          }
+        });
+      }
+      if (!_viewModel.isCardCopy && _lastDetailItemId != item.id) {
         _lastDetailItemId = item.id;
         if (item.mediaSources.isNotEmpty) {
           _selectedMediaSourceId = item.mediaSources.first['Id']?.toString();
@@ -562,7 +605,8 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
           _selectedMediaSourceId = null;
         }
       }
-      if (!_themeMusicStarted && !widget.quickLook) {
+      // The card's copy hasn't been through the parental gate yet.
+      if (!_themeMusicStarted && !widget.quickLook && !_viewModel.isCardCopy) {
         _themeMusicStarted = true;
         _themeMusicService.playForItem(item);
       }
@@ -639,7 +683,21 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
     final sectionsChanged = sections != _sectionVisibility;
     _sectionVisibility = sections;
     setState(() {});
+    _maybeLoadParentCollections();
     if (sectionsChanged) _recoverFocusAfterSectionChange();
+  }
+
+  void _maybeLoadParentCollections() {
+    const section = DetailSection.collections;
+    final style = _style;
+    final drawsCollections = style == DetailScreenStyle.frost
+        ? !detailPageDraws(_viewModel.item?.type)
+        : section.isAvailableIn(style);
+    if (!widget.quickLook &&
+        drawsCollections &&
+        _sectionVisibility.shows(section)) {
+      unawaited(_viewModel.loadParentCollections());
+    }
   }
 
   /// A change synced from another device can take away the section that has
@@ -665,7 +723,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
 
   void _resumeThemeMusicIfEligible() {
     final item = _viewModel.item;
-    if (item == null || widget.quickLook) return;
+    if (item == null || widget.quickLook || _viewModel.isCardCopy) return;
     // There is no theme song on a server that has never heard of this title.
     if (_viewModel.isSeerrOnly) return;
 
@@ -894,7 +952,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
           ],
         ),
       ),
-      ItemDetailState.ready => switch (_style) {
+      ItemDetailState.ready => _guardCardCopy(switch (_style) {
         DetailScreenStyle.classic => _DetailContent(
           viewModel: _viewModel,
           prefs: _prefs,
@@ -920,7 +978,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
           detailFallsBackToModern(_viewModel.item?.type)
             ? _buildModernContent()
             : NouveauDetailContent(
-                key: _nouveauContentKey,
+                key: _viewModel.isCardCopy ? null : _nouveauContentKey,
                 viewModel: _viewModel,
                 prefs: _prefs,
                 backdropUrl: _backdropUrl,
@@ -1038,8 +1096,22 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
                     setState(() => _actionsExpanded = val),
               )
             : _buildModernContent(),
-      },
+      }),
     };
+  }
+
+  // The card's copy is only drawn. Nothing on it can be pressed or focused,
+  // and the full item builds the content afresh, so each style sets itself up
+  // and takes the first focus from the whole item.
+  Widget _guardCardCopy(Widget content) {
+    final cardCopy = _viewModel.isCardCopy;
+    return IgnorePointer(
+      ignoring: cardCopy,
+      child: ExcludeFocus(
+        excluding: cardCopy,
+        child: KeyedSubtree(key: ValueKey(cardCopy), child: content),
+      ),
+    );
   }
 }
 
@@ -3784,11 +3856,17 @@ class _DetailContentState extends State<_DetailContent> {
   ) async {
     final l10n = AppLocalizations.of(context);
     final isPlaylist = item.type == 'Playlist';
-    final confirmed = await _showDeleteConfirmationDialog(
-      context,
-      title: isPlaylist ? l10n.deletePlaylist : l10n.deleteItem,
-      message: isPlaylist ? l10n.deletePlaylistMessage : l10n.deleteItemMessage,
-    );
+    final confirmed =
+        await _confirmSharedRecordingDelete(context, item) ??
+        (context.mounted
+            ? await _showDeleteConfirmationDialog(
+                context,
+                title: isPlaylist ? l10n.deletePlaylist : l10n.deleteItem,
+                message: isPlaylist
+                    ? l10n.deletePlaylistMessage
+                    : l10n.deleteItemMessage,
+              )
+            : false);
     if (!confirmed) return;
 
     appRouter.go(Destinations.home);
@@ -6265,12 +6343,14 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       setState(() {});
     });
     _checkOffline();
+    _loadRecordingOwners();
     _maybeTriggerAutoPlay();
   }
 
   @override
   void dispose() {
     _downloadService?.removeListener(_onDownloadChanged);
+    _recordingOwners?.removeListener(_onOwnersChanged);
     _userSub?.cancel();
     _localTvPlayFocusNode.dispose();
     _overflowMoreFocusNode.dispose();
@@ -6944,6 +7024,107 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     );
   }
 
+  RecordingOwnersService? _recordingOwners;
+  String? _ownersLookedUpFor;
+  // The item whose owners lookup is in flight, and whether owners changed
+  // meanwhile (its answer may then be dropped, so one more read follows).
+  String? _ownersLookupPendingFor;
+  bool _ownersChangedDuringLookup = false;
+
+  /// Whether this recording can be added to the current user's own
+  /// recordings: the plugin keeps owners, the owners are known, the user isn't
+  /// one, and the item is a recording. A finished recording isn't typed
+  /// Recording, so the plugin's word or known owners also count.
+  bool _canClaimRecording(AggregatedItem item) {
+    final owners = _recordingOwners;
+    if (owners == null || !owners.supported) return false;
+    if (!ownersCoverServer(item.serverId)) return false;
+    if (owners.isMine(OwnedKind.item, item.id) != false) return false;
+    return item.type == 'Recording' ||
+        owners.isRecording(item.id) == true ||
+        owners.ownersOf(OwnedKind.item, item.id).isNotEmpty;
+  }
+
+  /// Reads who owns the shown item, once per item. The service is looked up
+  /// and listened to once, even before the plugin is known to keep owners, and
+  /// that same reference is released in dispose.
+  void _loadRecordingOwners() {
+    final item = viewModel.item;
+    if (item == null || item.isFolder || !ownersCoverServer(item.serverId)) {
+      return;
+    }
+    if (_recordingOwners == null) {
+      final getIt = GetIt.instance;
+      if (!getIt.isRegistered<RecordingOwnersService>()) return;
+      _recordingOwners = getIt<RecordingOwnersService>()
+        ..addListener(_onOwnersChanged);
+    }
+    final owners = _recordingOwners!;
+    if (!owners.supported) return;
+    if (_ownersLookedUpFor == item.id) return;
+    _ownersLookedUpFor = item.id;
+    _ownersLookupPendingFor = item.id;
+    _ownersChangedDuringLookup = false;
+    unawaited(
+      owners.lookup(itemIds: [item.id]).catchError((_) {}).then((_) {
+        if (_ownersLookupPendingFor != item.id) return;
+        _ownersLookupPendingFor = null;
+        if (!mounted) return;
+        if (_ownersChangedDuringLookup) {
+          _ownersChangedDuringLookup = false;
+          _rereadOwnersIfUnknown();
+        }
+        setState(() {});
+      }),
+    );
+  }
+
+  // Reads the shown item's owners again when they aren't known, unless a read
+  // for it is already in flight; that read then decides once it answers.
+  void _rereadOwnersIfUnknown() {
+    final owners = _recordingOwners;
+    final item = viewModel.item;
+    if (owners == null ||
+        !owners.supported ||
+        item == null ||
+        GetIt.instance<UserRepository>().currentUser == null ||
+        owners.isMine(OwnedKind.item, item.id) != null) {
+      return;
+    }
+    if (_ownersLookupPendingFor == item.id) {
+      _ownersChangedDuringLookup = true;
+      return;
+    }
+    _ownersLookedUpFor = null;
+    _loadRecordingOwners();
+  }
+
+  void _onOwnersChanged() {
+    if (!mounted) return;
+    // Owners dropped (a recording changed) or support arrived late: read them
+    // again. A failed lookup doesn't notify, so this can't loop.
+    _rereadOwnersIfUnknown();
+    setState(() {});
+  }
+
+  Future<void> _claimRecording(BuildContext context, AggregatedItem item) async {
+    final l10n = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      // The claim goes to the active server, which can change after the
+      // button was offered.
+      if (!ownersCoverServer(item.serverId)) throw StateError('Another server');
+      await joinRecording(OwnedKind.item, item.id);
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.addedToMyRecordings)),
+      );
+    } catch (_) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.unableToCreateRecording)),
+      );
+    }
+  }
+
   @override
   void didUpdateWidget(covariant DetailActionButtons oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -6955,6 +7136,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     if (oldWidget.itemId != widget.itemId) {
       _availableOffline = false;
       _checkOffline();
+      _loadRecordingOwners();
     }
     // Auto play can be asked for again once the first has been used up.
     if (widget.autoPlay && !oldWidget.autoPlay) _autoPlayTriggered = false;
@@ -7262,7 +7444,10 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         boxSetAllWatched = item.isPlayed;
         boxSetAllUnwatched = !item.isPlayed;
       } else {
-        boxSetAllWatched = items.every((e) => e.isPlayed);
+        // A watched set with an item being rewatched resumes like a set in
+        // progress.
+        boxSetAllWatched =
+            items.every((e) => e.isPlayed) && latestRewatch(items) == null;
         boxSetAllUnwatched = items.every(
           (e) =>
               !e.isPlayed &&
@@ -7278,8 +7463,14 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     bool seasonAllWatched = false;
     bool seasonAllUnwatched = false;
     AggregatedItem? seasonNextUpEp;
+    AggregatedItem? seasonRewatchEp;
     if (isSeason && viewModel.episodes.isNotEmpty) {
       seasonAllWatched = viewModel.episodes.every((e) => e.isPlayed);
+      if (seasonAllWatched) {
+        seasonRewatchEp = latestRewatch(
+          viewModel.episodes.where(isEligibleNextEpisodeCandidate),
+        );
+      }
       seasonAllUnwatched = viewModel.episodes.every(
         (e) =>
             !e.isPlayed &&
@@ -7315,7 +7506,9 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     } else if (isBook) {
       playButtonLabel = hasProgress ? l10n.resumeReading : l10n.read;
     } else if (isSeason) {
-      if (seasonAllWatched) {
+      if (seasonRewatchEp != null) {
+        playButtonLabel = l10n.resume;
+      } else if (seasonAllWatched) {
         playButtonLabel = l10n.replay;
       } else if (seasonAllUnwatched) {
         playButtonLabel = l10n.play;
@@ -7371,15 +7564,22 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       autofocus: autofocusPlay,
       onPressed: () {
         if (isSeason && viewModel.episodes.isNotEmpty) {
-          final targetEp = seasonNextUpEp ?? viewModel.episodes[0];
-          _play(context, targetEp, resume: seasonNextUpEp != null);
+          final targetEp =
+              seasonRewatchEp ?? seasonNextUpEp ?? viewModel.episodes[0];
+          _play(
+            context,
+            targetEp,
+            resume: seasonRewatchEp != null || seasonNextUpEp != null,
+          );
         } else {
+          // A watched series or box set may have an episode being rewatched,
+          // which only the queue fetched on play can tell.
           _play(
             context,
             item,
             resume: isBoxSet
-                ? (!boxSetAllWatched && !boxSetAllUnwatched)
-                : (!isPhoto && hasProgress),
+                ? !boxSetAllUnwatched
+                : (!isPhoto && (hasProgress || (isSeries && isFullyWatched))),
           );
         }
       },
@@ -7645,6 +7845,12 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
           label: l10n.keepAsComplete,
           icon: DetailButton.keepAsComplete.icon,
           onPressed: () => keepRecordingAsComplete(context, item.id),
+        ),
+      if (_canClaimRecording(item) && shows(DetailButton.addToMyRecordings))
+        DetailButton.addToMyRecordings: _DetailActionButton(
+          label: l10n.addToMyRecordings,
+          icon: DetailButton.addToMyRecordings.icon,
+          onPressed: () => _claimRecording(context, item),
         ),
       if (_adminActionsFor(item).isNotEmpty && shows(DetailButton.admin))
         DetailButton.admin: _DetailActionButton(
@@ -7959,9 +8165,9 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     final buttonRunSpacing = compact ? 10.0 : 12.0 * desktopScale;
     final maxVisible = _calculateMaxVisibleButtons(context);
 
-    final List<Widget> primaryButtons;
-    final List<Widget> extraButtons;
-    final bool needsOverflow;
+    List<Widget> primaryButtons;
+    List<Widget> extraButtons;
+    bool needsOverflow;
 
     final bool isTvSeries = item.type == 'Series';
     final bool isTvSeason = item.type == 'Season';
@@ -8054,6 +8260,20 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     final idOf = Map<Widget, Object>.identity();
     for (var i = 0; i < allButtons.length; i++) {
       idOf[allButtons[i]] = allIds[i];
+    }
+    // Add to My Recordings lives in the More menu only, so the visible row
+    // stays as it is even when a recording has few buttons.
+    final claimIndex = allIds.indexOf(DetailButton.addToMyRecordings);
+    if (claimIndex >= 0) {
+      final claim = allButtons[claimIndex];
+      if (primaryButtons.contains(claim)) {
+        primaryButtons = [
+          for (final button in primaryButtons)
+            if (!identical(button, claim)) button,
+        ];
+        extraButtons = [...extraButtons, claim];
+        needsOverflow = true;
+      }
     }
     _rowPrimaryIds = [for (final button in primaryButtons) idOf[button]!];
     _rowExtraIds = [for (final button in extraButtons) idOf[button]!];
@@ -8740,11 +8960,15 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     AggregatedItem item,
   ) async {
     final l10n = AppLocalizations.of(context);
-    final confirmed = await _showDeleteConfirmationDialog(
-      context,
-      title: l10n.deleteItem,
-      message: l10n.deleteConfirmMessage(item.name),
-    );
+    final confirmed =
+        await _confirmSharedRecordingDelete(context, item) ??
+        (context.mounted
+            ? await _showDeleteConfirmationDialog(
+                context,
+                title: l10n.deleteItem,
+                message: l10n.deleteConfirmMessage(item.name),
+              )
+            : false);
     if (!confirmed) return;
 
     appRouter.go(Destinations.home);
@@ -9716,14 +9940,22 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
 
   /// Resolves where a mixed video queue should start playing. Resumes an item
   /// left partway through, otherwise the first unwatched one, and the top when
-  /// everything is watched or nothing has been started.
-  static (int, Duration) _resolveQueueResumeStart(List<AggregatedItem> items) {
+  /// everything is watched or nothing has been started. With [resumeRewatch], a
+  /// watched queue with an item being rewatched resumes that item.
+  static (int, Duration) _resolveQueueResumeStart(
+    List<AggregatedItem> items, {
+    bool resumeRewatch = false,
+  }) {
     final allWatched = items.every((e) => e.isPlayed);
     final allUnwatched = items.every(
       (e) =>
           !e.isPlayed &&
           (e.playbackPosition == null || e.playbackPosition == Duration.zero),
     );
+    final rewatch = allWatched && resumeRewatch ? latestRewatch(items) : null;
+    if (rewatch != null) {
+      return (items.indexOf(rewatch), rewatch.playbackPosition!);
+    }
     if (allWatched || allUnwatched) return (0, Duration.zero);
 
     final resumeIndex = items.indexWhere(
@@ -9771,6 +10003,13 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     }
 
     if (Destinations.isLiveTvChannelType(item.type)) {
+      final timerId = (item.rawData['CurrentProgram'] as Map?)?['TimerId'];
+      if (timerId != null &&
+          await offerRecordingFromStart(context, timerId: timerId.toString()) !=
+              false) {
+        return;
+      }
+      if (!context.mounted) return;
       await context.push(Destinations.liveTvChannel(item.id));
       return;
     }
@@ -9823,16 +10062,32 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
             const episodeQueueFields = 'Overview,RunTimeTicks,UserData';
 
             final client = _clientForItem(item);
-            final data = await client.itemsApi.getEpisodes(
-              item.id,
-              fields: episodeQueueFields,
-            );
-            final allEpisodes = _mapRawItemsForServer(
-              data['Items'],
-              item.serverId,
-            ).where(isEligibleNextEpisodeCandidate).toList();
+            final ws = watchStateOf(item);
+            final isFullyWatched = ws.isFullyWatched;
+            final isFullyUnwatched = ws.isFullyUnwatched;
 
-            if (allEpisodes.isEmpty) {
+            // An unwatched Next Up is the episode to play. The whole series
+            // list is only needed to find a special's season, so skip it.
+            final shownNextUp = viewModel.nextUp;
+            final knownNextUp =
+                !isFullyWatched &&
+                    !isFullyUnwatched &&
+                    shownNextUp != null &&
+                    !shownNextUp.isPlayed &&
+                    !isSpecialEpisode(shownNextUp)
+                ? shownNextUp
+                : null;
+            final allEpisodes = knownNextUp != null
+                ? <AggregatedItem>[]
+                : _mapRawItemsForServer(
+                    (await client.itemsApi.getEpisodes(
+                      item.id,
+                      fields: episodeQueueFields,
+                    ))['Items'],
+                    item.serverId,
+                  ).where(isEligibleNextEpisodeCandidate).toList();
+
+            if (knownNextUp == null && allEpisodes.isEmpty) {
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
@@ -9845,12 +10100,17 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
               throw PlaybackStartupRecoveryAbortedException();
             }
 
-            final ws = watchStateOf(item);
-            final isFullyWatched = ws.isFullyWatched;
-            final isFullyUnwatched = ws.isFullyUnwatched;
-
+            // Resuming a watched run carries on with an episode being
+            // rewatched instead of starting over.
+            final rewatch = isFullyWatched && resume
+                ? latestRewatch(allEpisodes)
+                : null;
             AggregatedItem targetEpisode;
-            if (isFullyWatched || isFullyUnwatched) {
+            if (knownNextUp != null) {
+              targetEpisode = knownNextUp;
+            } else if (rewatch != null) {
+              targetEpisode = rewatch;
+            } else if (isFullyWatched || isFullyUnwatched) {
               targetEpisode = allEpisodes.firstWhere(
                 (e) => e.parentIndexNumber == 1 && e.indexNumber == 1,
                 orElse: () => allEpisodes.first,
@@ -9909,7 +10169,8 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
               queueEpisodes,
               startIndex: idx,
             );
-            final startPosition = resume
+            final startPosition =
+                resume && (rewatch != null || !isFullyWatched)
                 ? (selectedEpisode.playbackPosition ?? Duration.zero)
                 : Duration.zero;
 
@@ -10218,6 +10479,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
 
             final (startIndex, startPosition) = _resolveQueueResumeStart(
               playableQueue,
+              resumeRewatch: resume,
             );
 
             ensureLaunchStillWanted(launchSession);

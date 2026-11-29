@@ -41,7 +41,15 @@ after pushing if a hook complains about unpushed commits.
    re-added remote reference from the .pbxproj, or the build stays on the old
    engine or fails to resolve. Check that the traits still compile.
 
-Last upstream sync: 2026-11-28, fork main at f9ef4f098 (87 commits), merged
+Last upstream sync: 2026-11-29, fork main at 99a749240 (48 commits), merged
+into `aether-fel` (rollback point before it: 8c9639e0b). Engine moved to
+**22179bb** (b0943d2 plus one cherry-pick keeping AV1 on dav1d on tvOS; no
+macOS or API change), pinned in `macos/AetherEngineTraits/Package.swift`. The
+only conflict was the re-added direct engine reference in the .pbxproj, dropped
+again. `flutter analyze lib test` 0 errors; Plex (88) and test/playback +
+test/data + detail + focus (3419) passed.
+
+Previous sync: 2026-11-28, fork main at f9ef4f098 (87 commits), merged
 into `aether-fel` (rollback point before it: 7e1400883). It brought **AetherEngine
 b0943d2** (RadicalMuffinMan fork at 7.76.0; was 34f149b / 7.62.1), now pinned
 in `macos/AetherEngineTraits/Package.swift` with traits TrueHDObjectAudio,

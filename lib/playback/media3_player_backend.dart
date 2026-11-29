@@ -21,7 +21,10 @@ import 'subtitle_fonts.dart';
 
 class Media3PlayerBackend extends PlayerBackend
     with SubtitleDelayState
-    implements SubtitleLoadingBackend, SecondarySubtitleBackend {
+    implements
+        SubtitleLoadingBackend,
+        SecondarySubtitleBackend,
+        PlaybackNetworkStatsSource {
   @override
   bool get supportsSecondarySubtitleDelay => true;
   @override
@@ -79,11 +82,9 @@ class Media3PlayerBackend extends PlayerBackend
                 .map((codec) => codec.wireName)
                 .toList(growable: false),
       // 'platform' has the HAL pack raw encodings, 'iec' packs IEC 61937 in
-      // the app. Only sent as 'iec' when the choke-point getter says the
-      // mode is actually live here.
-      'passthroughOutput': prefs.media3IecPackerSelected
-          ? AudioPassthroughOutput.iecPacker.wireName
-          : AudioPassthroughOutput.platform.wireName,
+      // the app and 'iec-truehd' packs only TrueHD there. Only sent as an IEC
+      // mode when the choke-point getter says it is actually live here.
+      'passthroughOutput': prefs.media3PassthroughOutput.wireName,
       'downmixToStereo': prefs.get(UserPreferences.downmixToStereo),
       'nightMode': nightMode,
     };
@@ -223,7 +224,7 @@ class Media3PlayerBackend extends PlayerBackend
   /// What the native player decided and is putting out for this source.
   final Media3PlaybackStatus playbackStatus = Media3PlaybackStatus();
 
-  /// The latest network and buffer reading, for the playback stats overlay.
+  @override
   PlaybackNetworkStats? get networkStats => _networkStats;
   PlaybackNetworkStats? _networkStats;
 

@@ -1019,6 +1019,23 @@ class _ContentRowsState extends State<_ContentRows>
   static const _focusHandoffCurve = Curves.easeOutSine;
   static const _mediaBarFadeDuration = Duration(milliseconds: 220);
   static const double _activeRowRecalcDistance = 48.0;
+  static const double _rowsCacheExtent = 600.0;
+  // Where the rows rested when the running d-pad moves began, and the cache
+  // extent those moves have shrunk the rows to. See [_onScroll].
+  double? _rowMoveAnchor;
+  double? _rowMoveCacheExtent;
+  RenderViewportBase? _rowsViewport;
+  int _rowMoveSerial = 0;
+
+  /// On TV the rows build one extra row ahead while they rest, and a d-pad
+  /// move uses that up instead of building a row mid-scroll. The reduced tier
+  /// keeps the plain extent, since its decode cache can't hold the extra row.
+  double get _rowsRestingCacheExtent =>
+      PlatformDetection.isTV &&
+          widget.prefs.resolveDevicePerformanceTier() !=
+              DevicePerformanceTier.reduced
+      ? 1200.0
+      : _rowsCacheExtent;
 
   void _markUserGesture() {
     if (!kIsWeb) return;
@@ -3387,16 +3404,64 @@ class _ContentRowsState extends State<_ContentRows>
       position.jumpTo(to);
       return Future<void>.value();
     }
+    _rowMoveAnchor ??= position.pixels;
+    _rowsViewport = _findRowsViewport(position);
+    // An animation started after a frame gets no elapsed time on its first
+    // tick, so this scroll would spend the frame after the focus frame standing
+    // still. Start it one frame in, so that frame already moves.
+    final duration = _focusHandoffDuration;
+    final refreshRate = View.of(context).display.refreshRate;
+    final skipped = refreshRate > 0
+        ? Duration.microsecondsPerSecond / refreshRate / duration.inMicroseconds
+        : 0.0;
+    final from = position.pixels;
     final activity = _PointerFriendlyScrollActivity(
       position,
-      from: position.pixels,
+      from: from + (to - from) * _focusHandoffCurve.transform(skipped),
       to: to,
-      duration: _focusHandoffDuration,
-      curve: _focusHandoffCurve,
+      duration: duration * (1 - skipped),
+      curve: _CurveFrom(_focusHandoffCurve, skipped),
       vsync: position.context.vsync,
     );
     position.beginActivity(activity);
+    final move = ++_rowMoveSerial;
+    activity.done.whenComplete(() {
+      // A newer move took over and keeps the anchor.
+      if (move != _rowMoveSerial) return;
+      // The move's last step is still being drawn, so the rows it held back
+      // build in the frame after it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || move != _rowMoveSerial) return;
+        _rowMoveAnchor = null;
+        _rowMoveCacheExtent = null;
+        final viewport = _rowsViewport;
+        if (viewport != null && viewport.attached) {
+          viewport.scrollCacheExtent = ScrollCacheExtent.pixels(
+            _rowsRestingCacheExtent,
+          );
+        }
+      });
+    });
     return activity.done;
+  }
+
+  /// The rows' viewport. Its cache extent is set on it directly, because
+  /// rebuilding the list with a new one would rebuild every built row.
+  RenderViewportBase? _findRowsViewport(ScrollPosition position) {
+    RenderViewportBase? found;
+    void visit(RenderObject child) {
+      if (found != null) return;
+      if (child is RenderViewportBase) {
+        found = child;
+      } else {
+        child.visitChildren(visit);
+      }
+    }
+
+    position.context.notificationContext?.findRenderObject()?.visitChildren(
+      visit,
+    );
+    return found;
   }
 
   /// The offset [rowIndex] comes to rest at. Picks its band the same way
@@ -4047,6 +4112,18 @@ class _ContentRowsState extends State<_ContentRows>
   void _onScroll() {
     _lastScrollTime = DateTime.now();
     final offset = _scrollController.offset;
+    final anchor = _rowMoveAnchor;
+    if (anchor != null) {
+      // Shrink the cache as the move goes, so the edge the rows are built out
+      // to stays put and a row coming into it waits for the scroll to end.
+      // Building one mid-move takes 20 to 35 ms on a Shield and drops frames.
+      final extent = math.max(
+        _rowsCacheExtent,
+        _rowsRestingCacheExtent - (offset - anchor).abs(),
+      );
+      _rowMoveCacheExtent = extent;
+      _rowsViewport?.scrollCacheExtent = ScrollCacheExtent.pixels(extent);
+    }
     final previousOffset = _scrollOffset;
     final scrollingUp = offset < previousOffset;
     _updateIsScrolledToTop();
@@ -5058,7 +5135,10 @@ class _ContentRowsState extends State<_ContentRows>
                     bottom: neededBottomPadding,
                   ),
                   itemCount: rows.length + headerCount,
-                  scrollCacheExtent: const ScrollCacheExtent.pixels(600.0),
+                  // A rebuild mid-move keeps the extent the move set.
+                  scrollCacheExtent: ScrollCacheExtent.pixels(
+                    _rowMoveCacheExtent ?? _rowsRestingCacheExtent,
+                  ),
                   itemBuilder: (context, index) {
                     if (includeMediaBar && index == 0) {
                       return ValueListenableBuilder<bool>(
@@ -6390,6 +6470,7 @@ class _ContentRowsState extends State<_ContentRows>
                     itemType: item.type,
                     seerrMediaType: showMediaTypeBadges ? item.seerrMediaType : null,
                     seerrStatus: item.seerrStatus,
+                    fitImage: hasWideProgramImage(item),
                     isGenreFallback: (row.rowType == HomeRowType.genres && row.id == 'genres') &&
                         (() {
                           final primaryAr = item.rawData['PrimaryImageAspectRatio'] as num?;
@@ -7066,6 +7147,7 @@ class _ContentRowsState extends State<_ContentRows>
         type: copy.type,
         channelId: copy.channelId,
       ),
+      extra: copy,
     ),
   );
 
@@ -7436,6 +7518,7 @@ class _PreviewCardShell extends StatelessWidget {
     } else if (controller != null) {
       previewSurface = Video(
         controller: controller!,
+        wakelock: false,
         controls: NoVideoControls,
         fit: BoxFit.cover,
         pauseUponEnteringBackgroundMode: false,
@@ -7508,6 +7591,20 @@ typedef _PreviewSource = ({
   String? audioLanguage,
   String label,
 });
+
+/// The rest of [curve] after [start], scaled to run from 0 to 1.
+class _CurveFrom extends Curve {
+  const _CurveFrom(this.curve, this.start);
+
+  final Curve curve;
+  final double start;
+
+  @override
+  double transformInternal(double t) {
+    final begin = curve.transform(start);
+    return (curve.transform(start + (1 - start) * t) - begin) / (1 - begin);
+  }
+}
 
 /// An animated scroll that leaves pointers enabled. See
 /// [_ContentRowsState._animateRowScroll].

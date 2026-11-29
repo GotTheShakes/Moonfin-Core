@@ -21,7 +21,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/RadicalMuffinMan/AetherEngine",
-            revision: "b0943d2ef124108e5abc316138dff3fe316f9ac9",
+            revision: "22179bb90bb688c704a1a4c72c2eadb893779785",
             // DTSXObjectAudio is left out: at this revision its decoder fails to
             // compile with Xcode 26.3's Swift ("sending value of non-Sendable type
             // '() async -> DTSXObjectAudioDecoder.Verdict?'" in

@@ -48,6 +48,7 @@ macOS or API change), pinned in `macos/AetherEngineTraits/Package.swift`. The
 only conflict was the re-added direct engine reference in the .pbxproj, dropped
 again. `flutter analyze lib test` 0 errors; Plex (88) and test/playback +
 test/data + detail + focus (3419) passed.
+DMG run 46210861001 passed (Xcode 26.3).
 
 Previous sync: 2026-11-28, fork main at f9ef4f098 (87 commits), merged
 into `aether-fel` (rollback point before it: 7e1400883). It brought **AetherEngine

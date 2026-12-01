@@ -1133,7 +1133,10 @@ class UserPreferences extends ChangeNotifier {
     AudioCapabilityProfile? profile, {
     bool? appPacked,
   }) {
-    switch (get(audioPassthroughMode)) {
+    final mode = PlatformDetection.systemDecidesPassthrough
+        ? AudioPassthroughMode.auto
+        : get(audioPassthroughMode);
+    switch (mode) {
       case AudioPassthroughMode.disabled:
         return false;
       case AudioPassthroughMode.auto:
@@ -2427,6 +2430,11 @@ class UserPreferences extends ChangeNotifier {
     key: 'pref_max_video_resolution',
     defaultValue: MaxVideoResolution.auto,
     values: MaxVideoResolution.values,
+  );
+
+  static final bufferAhead = Preference(
+    key: 'buffer_ahead',
+    defaultValue: 'default',
   );
 
   static final mediaQueuingEnabled = Preference(
@@ -4276,6 +4284,12 @@ class UserPreferences extends ChangeNotifier {
   static Preference<bool> pluginSyncInitializedForServer(String serverKey) =>
       Preference(
         key: 'pref_plugin_sync_initialized_$serverKey',
+        defaultValue: false,
+      );
+
+  static Preference<bool> pluginMissingOnServer(String serverKey) =>
+      Preference(
+        key: 'pref_plugin_missing_$serverKey',
         defaultValue: false,
       );
 

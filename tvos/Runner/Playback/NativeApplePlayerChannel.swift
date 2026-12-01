@@ -361,16 +361,20 @@ final class NativeApplePlayerChannel: NSObject, FlutterStreamHandler {
         vc.onSelectSubtitle = { [weak self] index in
             self?.send(["event": "selectSubtitle", "index": index])
         }
+        created.nowPlaying.onSelectSubtitle = { [weak vc] index in
+            vc?.selectSubtitleFromRemote(index) ?? false
+        }
         vc.onSubtitleAction = { [weak self] action in
             self?.send(action)
         }
-        // Keeps the stored delay on the Dart side in step with what the user
-        // set here. Audio delay has no control on this path, so it stays zero.
-        vc.onSubtitleDelayChanged = { [weak self] delayMs in
+        // Keeps the stored delays on the Dart side in step with what the user
+        // set here.
+        vc.onDelaysChanged = { [weak self, weak created] in
+            guard let created else { return }
             self?.send([
                 "event": "syncDelays",
-                "audioDelayMs": 0,
-                "subtitleDelayMs": delayMs,
+                "audioDelayMs": Int((created.audioDelaySeconds * 1000).rounded()),
+                "subtitleDelayMs": Int((created.subtitleOverlay.delaySeconds * 1000).rounded()),
             ])
         }
         vc.onSetSpeed = { [weak self] speed in
@@ -678,6 +682,7 @@ final class NativeApplePlayerChannel: NSObject, FlutterStreamHandler {
                 externalSubtitles: AetherPlayerWrapper.externalSubtitleTracks(
                     from: args["externalSubtitles"]),
                 subtitleDelay: ((args["subtitleDelayMs"] as? NSNumber)?.doubleValue ?? 0) / 1000,
+                audioDelay: ms(args["audioDelayMs"]),
                 secondarySubtitle: AetherPlayerWrapper.secondarySubtitleConfiguration(from: args),
                 cadenceSlowdown: (args["cadenceSlowdown"] as? Bool) ?? false,
                 cadenceTip: AetherPlayerWrapper.cadenceTip(from: args),
@@ -690,7 +695,8 @@ final class NativeApplePlayerChannel: NSObject, FlutterStreamHandler {
                 loudnessTargetLUFS: (args["loudnessTargetLufs"] as? NSNumber)?.doubleValue,
                 declaredDuration: (args["declaredDurationMs"] as? NSNumber).map {
                     $0.doubleValue / 1000
-                }))
+                },
+                forwardBufferSegments: (args["forwardBufferSegments"] as? NSNumber)?.intValue))
         player.setForceSubtitlesDisabledOnStart(
             (args["forceSubtitlesDisabledOnStart"] as? Bool) ?? false)
         player.setReplayGainDb((args["normalizationGainDb"] as? NSNumber)?.doubleValue)

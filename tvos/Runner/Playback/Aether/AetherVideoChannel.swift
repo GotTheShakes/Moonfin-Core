@@ -269,6 +269,7 @@ final class AetherVideoChannel: NSObject, FlutterStreamHandler {
                 externalSubtitles: AetherPlayerWrapper.externalSubtitleTracks(
                     from: args["externalSubtitles"]),
                 subtitleDelay: ((args["subtitleDelayMs"] as? NSNumber)?.doubleValue ?? 0) / 1000,
+                audioDelay: ms(args["audioDelayMs"]),
                 secondarySubtitle: AetherPlayerWrapper.secondarySubtitleConfiguration(from: args),
                 cadenceSlowdown: (args["cadenceSlowdown"] as? Bool) ?? false,
                 cadenceTip: AetherPlayerWrapper.cadenceTip(from: args),
@@ -281,7 +282,8 @@ final class AetherVideoChannel: NSObject, FlutterStreamHandler {
                 loudnessTargetLUFS: (args["loudnessTargetLufs"] as? NSNumber)?.doubleValue,
                 declaredDuration: (args["declaredDurationMs"] as? NSNumber).map {
                     $0.doubleValue / 1000
-                }))
+                },
+                forwardBufferSegments: (args["forwardBufferSegments"] as? NSNumber)?.intValue))
         player.setForceSubtitlesDisabledOnStart(
             (args["forceSubtitlesDisabledOnStart"] as? Bool) ?? false)
         player.setReplayGainDb((args["normalizationGainDb"] as? NSNumber)?.doubleValue)

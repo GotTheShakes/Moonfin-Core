@@ -11,6 +11,7 @@ import '../preference/user_preferences.dart';
 import '../util/loggable_url.dart';
 import '../util/platform_detection.dart';
 
+import 'aether_buffer_ahead.dart';
 import 'aether_video_processing.dart';
 import 'apple_display_cadence.dart';
 import 'apple_secondary_subtitle_controls.dart';
@@ -125,6 +126,8 @@ class NativeApplePlayerBackend
     if (_disposed || _playerPresented) return;
     _playerPresented = true;
     _audioOnly = audioOnly;
+    // An audio delay only lasts for one player screen.
+    _audioDelaySeconds = 0;
     await _invoke<void>('present', {'audioOnly': audioOnly});
   }
 
@@ -478,6 +481,9 @@ class NativeApplePlayerBackend
       'loudnessTargetLufs': int.tryParse(
         _prefs.get(UserPreferences.loudnessTargetLufs),
       ),
+      'forwardBufferSegments': aetherForwardBufferSegments(
+        _prefs.get(UserPreferences.bufferAhead),
+      ),
     });
   }
 
@@ -610,6 +616,7 @@ class NativeApplePlayerBackend
       maxResolution: maxResolution,
       pgsDirectPlay: _prefs.get(UserPreferences.pgsDirectPlay),
       assDirectPlay: _prefs.get(UserPreferences.assDirectPlay),
+      supportsTtmlSubtitles: false,
       supportsAvc: PlatformDetection.supportsAvc,
       supportsAvcHigh10: PlatformDetection.supportsAvcHigh10,
       avcMainLevel: PlatformDetection.avcMainLevel,

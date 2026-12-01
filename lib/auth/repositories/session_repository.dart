@@ -420,8 +420,17 @@ class SessionRepository {
     await _authPrefs.setLastServerId(serverId);
     await _authPrefs.setLastUserId(userId);
 
-    final shouldPrioritizeInitialSync = !_pluginSyncService
-        .isSyncInitializedForServer(client, serverId: serverId);
+    // A server that said last time it has no plugin has nothing to sync yet,
+    // and on a far away server the wait would run its full length.
+    final shouldPrioritizeInitialSync =
+        !_pluginSyncService.isSyncInitializedForServer(
+          client,
+          serverId: serverId,
+        ) &&
+        !_pluginSyncService.isPluginKnownMissingForServer(
+          client,
+          serverId: serverId,
+        );
     final Future<void> postLoginSyncFuture = _postLoginSync(
       client,
       user,
@@ -544,20 +553,37 @@ class SessionRepository {
       final canManageLiveTv =
           serverUser.policy?.enableLiveTvManagement ?? false;
 
+      // The avatar URLs carry this tag, so syncing it shows a picture changed
+      // on another device. The client is shared by the server's users, so a
+      // reply for someone else keeps the stored tag.
+      final imageTag =
+          client.serverType == ServerType.plex || serverUser.id != user.id
+          ? user.imageTag
+          : serverUser.primaryImageTag;
+      final imageTagChanged = (imageTag ?? '') != (user.imageTag ?? '');
+
       if (isAdmin != user.isAdministrator ||
           canDownload != user.canDownload ||
           canManageSubtitles != user.canManageSubtitles ||
           canManageCollections != user.canManageCollections ||
-          canManageLiveTv != user.canManageLiveTv) {
-        final updatedUser = user.copyWith(
+          canManageLiveTv != user.canManageLiveTv ||
+          imageTagChanged) {
+        // The stored copy can be newer than [user].
+        final stored = _authStore.getUser(serverId, user.id) ?? user;
+        final updatedUser = stored.copyWith(
           isAdministrator: isAdmin,
           canDownload: canDownload,
           canManageSubtitles: canManageSubtitles,
           canManageCollections: canManageCollections,
           canManageLiveTv: canManageLiveTv,
+          imageTag: imageTag,
+          clearImageTag: imageTag == null || imageTag.isEmpty,
         );
         await _authStore.putUser(updatedUser);
-        _userRepository.setCurrentUser(updatedUser);
+        // Another user may have signed in during the save.
+        if (_activeServerId == serverId && _activeUserId == user.id) {
+          _userRepository.setCurrentUser(updatedUser);
+        }
       }
 
       // init language prefs if not already set

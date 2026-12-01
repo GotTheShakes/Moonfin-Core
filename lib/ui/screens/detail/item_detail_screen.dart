@@ -148,6 +148,7 @@ import '../../../util/season_queue_context.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/focus/input_mode_tracker.dart';
 import '../../../util/language_matching.dart';
+import '../../../util/media_source_summary.dart';
 import '../../../util/subtitle_track_logic.dart';
 import '../../../util/audio_track_logic.dart';
 import '../../../util/artwork_request_size.dart';
@@ -5018,6 +5019,9 @@ class DetailActionButtons extends StatefulWidget {
   /// [DetailActionButtonsState.trackChoices].
   final bool omitTrackButtons;
 
+  /// Leaves out the download status when the page shows its own.
+  final bool omitDownloads;
+
   /// A focused circle keeps its resting size and shows its label under it
   /// instead of growing to fit it, for a row too narrow for a circle to grow.
   final bool labelsUnderCircles;
@@ -5058,6 +5062,7 @@ class DetailActionButtons extends StatefulWidget {
     this.onCollectionsPressed,
     this.collectionsLabel,
     this.omitTrackButtons = false,
+    this.omitDownloads = false,
     this.labelsUnderCircles = false,
     this.centerRow = false,
     this.frosted = false,
@@ -8655,8 +8660,10 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     // Under the row rather than in it, so a bar never takes a focus slot. The
     // row is left exactly as it was when nothing is downloading, since a Column
     // around it would re-align it.
-    // Frost shows them in its own status line.
-    final downloads = widget.frosted ? null : seerrItemDownloads(viewModel);
+    // Frost, Premiere and Stage show their own.
+    final downloads = widget.frosted || widget.omitDownloads
+        ? null
+        : seerrItemDownloads(viewModel);
     final withDownloads = downloads == null
         ? rowContent
         : Column(
@@ -11483,16 +11490,14 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         final name =
             s['Name'] as String? ??
             AppLocalizations.of(context).versionNumber(entry.key + 1);
-        final bitrate = s['Bitrate'] as int?;
-        final container = s['Container'] as String?;
-        final subtitle = [
-          if (container != null) container.toUpperCase(),
-          if (bitrate != null) '${(bitrate / 1000000).toStringAsFixed(1)} Mbps',
-        ].join(' | ');
+        final subtitle = versionSummary(s).join(' | ');
         return TrackOption(
           label: name,
           subtitle: subtitle.isNotEmpty ? subtitle : null,
           labelMaxLines: null,
+          // On a phone the line can run past one row, and the size at its
+          // end is what tells versions apart.
+          subtitleMaxLines: 2,
         );
       }).toList(),
       selectedIndex: currentIdx >= 0 ? currentIdx : 0,

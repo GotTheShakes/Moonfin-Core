@@ -45,6 +45,7 @@ Last upstream sync: 2026-12-01, fork main at c9e1f48da (147 commits), merged
 into `aether-fel` as 19ac43e14 (rollback point before it: bef5a30b6) with no conflicts
 and no engine change (still 22179bb). `flutter analyze lib test` 0 errors;
 Plex (88) and test/playback + test/data + detail + focus (3456) passed.
+DMG run 46569025393 passed (Xcode 26.3).
 The GitHub MCP server is retired here: trigger and watch builds with
 `gh api` (REST), e.g. `gh api -X POST repos/GotTheShakes/Moonfin-Core/actions/workflows/build.yml/dispatches -f ref=aether-fel -f 'inputs[run_all]=false' -f 'inputs[macos]=true'`.
 

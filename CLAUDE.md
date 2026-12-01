@@ -41,7 +41,14 @@ after pushing if a hook complains about unpushed commits.
    re-added remote reference from the .pbxproj, or the build stays on the old
    engine or fails to resolve. Check that the traits still compile.
 
-Last upstream sync: 2026-11-29, fork main at 99a749240 (48 commits), merged
+Last upstream sync: 2026-12-01, fork main at c9e1f48da (147 commits), merged
+into `aether-fel` as 19ac43e14 (rollback point before it: bef5a30b6) with no conflicts
+and no engine change (still 22179bb). `flutter analyze lib test` 0 errors;
+Plex (88) and test/playback + test/data + detail + focus (3456) passed.
+The GitHub MCP server is retired here: trigger and watch builds with
+`gh api` (REST), e.g. `gh api -X POST repos/GotTheShakes/Moonfin-Core/actions/workflows/build.yml/dispatches -f ref=aether-fel -f 'inputs[run_all]=false' -f 'inputs[macos]=true'`.
+
+Previous sync: 2026-11-29, fork main at 99a749240 (48 commits), merged
 into `aether-fel` (rollback point before it: 8c9639e0b). Engine moved to
 **22179bb** (b0943d2 plus one cherry-pick keeping AV1 on dav1d on tvOS; no
 macOS or API change), pinned in `macos/AetherEngineTraits/Package.swift`. The

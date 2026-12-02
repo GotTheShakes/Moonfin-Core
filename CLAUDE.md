@@ -45,6 +45,7 @@ Last upstream sync: 2026-12-02, fork main at 59fa25540 (12 commits), merged
 into `aether-fel` as a487ae7f2 (rollback point before it: 5ff3dedab) with no conflicts
 and no engine change (still 22179bb). `flutter analyze lib test` 0 errors;
 Plex (88) and test/playback + test/data + detail + focus (3491) passed.
+DMG run 46804393898 passed (Xcode 26.3).
 
 Previous sync: 2026-12-01, fork main at c9e1f48da (147 commits), merged
 into `aether-fel` as 19ac43e14 (rollback point before it: bef5a30b6) with no conflicts

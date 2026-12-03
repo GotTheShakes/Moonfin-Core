@@ -50,6 +50,7 @@ dropped: `back_key_release.dart` and its test now match upstream, and
 are gone. `video_player_screen.dart` differs from upstream only by the FEL
 A/B key. `flutter analyze lib test` 0 errors; Plex (91) and test/playback +
 test/data + detail + focus (3536) passed.
+DMG run 47009988934 passed (Xcode 26.3).
 
 Previous sync: 2026-12-02, fork main at 59fa25540 (12 commits), merged
 into `aether-fel` as a487ae7f2 (rollback point before it: 5ff3dedab) with no conflicts

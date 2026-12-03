@@ -41,7 +41,17 @@ after pushing if a hook complains about unpushed commits.
    re-added remote reference from the .pbxproj, or the build stays on the old
    engine or fails to resolve. Check that the traits still compile.
 
-Last upstream sync: 2026-12-02, fork main at 59fa25540 (12 commits), merged
+Last upstream sync: 2026-12-03, fork main at 82ede7414 (101 commits), merged
+into `aether-fel` as c787c94cb (rollback point before it: 8d90a8848), no engine change.
+Upstream fixed the macOS back-key bug itself (e42c89616, #2621:
+`runAfterBackKeyUp` waits only on Android), so the fork's workaround was
+dropped: `back_key_release.dart` and its test now match upstream, and
+`_exitPlayback`'s `waitForBackKeyUp`, the timeout and `_onBackButtonPressed`
+are gone. `video_player_screen.dart` differs from upstream only by the FEL
+A/B key. `flutter analyze lib test` 0 errors; Plex (91) and test/playback +
+test/data + detail + focus (3536) passed.
+
+Previous sync: 2026-12-02, fork main at 59fa25540 (12 commits), merged
 into `aether-fel` as a487ae7f2 (rollback point before it: 5ff3dedab) with no conflicts
 and no engine change (still 22179bb). `flutter analyze lib test` 0 errors;
 Plex (88) and test/playback + test/data + detail + focus (3491) passed.
@@ -220,19 +230,9 @@ The fork's "Deploy Web To GitHub Pages" workflow is disabled (no Pages site).
   (what MEL decodes to). Process-wide; reset to on at every `setSource`. Only
   has an effect on the FEL dual-layer route. Needs the DualLayerDolbyVision
   trait, so an `AETHER_LOCAL=1` build without it will not compile.
-- **Back arrow left a black screen until Escape** (upstream bug, fixed on
-  `aether-fel`, not yet confirmed by the owner). `_exitPlayback` pops through
-  `runAfterBackKeyUp`, which waits for a back key's key up when
-  `HardwareKeyboard` thinks one is pressed. On macOS that state can be stale
-  (an Escape whose key up the system consumed), so a mouse click on the back
-  arrow waited forever. The on-screen back button now passes
-  `waitForBackKeyUp: false`. Worth reporting upstream.
-  Second case (2026-11-26): a finished episode exits through
-  `sessionEndedStream` -> `_exitPlayback()`, which waited on the same stale
-  Escape and sat on a 0:00 screen; the arrow then did nothing because
-  `_isStopping` was set. `runAfterBackKeyUp` now takes a `timeout` (600 ms on
-  macOS), and the arrow (`_onBackButtonPressed`) pops at once when an exit is
-  already waiting. Tests in `test/focus/back_key_release_test.dart`.
+- **Back arrow after Escape left fullscreen** (black screen, or a finished
+  episode stuck at 0:00). Fixed upstream on 2026-12-02 (e42c89616, #2621);
+  the fork's own workaround was removed on 2026-12-03 in favour of it.
 
 - **Confirmed by the owner (run 42527709861, branch `aether-fel`):** the log
   showed `optional components built in: TrueHDObjectAudio=true

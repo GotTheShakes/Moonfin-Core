@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -24,6 +23,8 @@ import '../../../../util/platform_detection.dart';
 import '../../../../util/playback_time_label.dart';
 import '../../../../util/wheel_scroll_controller.dart';
 import '../../../navigation/destinations.dart';
+import '../../../widgets/baked_gradient.dart';
+import '../../../widgets/bounded_network_image.dart';
 import '../../../widgets/bottom_nav/bottom_navbar.dart';
 import '../../../widgets/navigation_layout.dart';
 import '../../../widgets/offline_aware_image.dart';
@@ -193,6 +194,10 @@ class FrostDetailContent extends StatefulWidget {
 class _FrostDetailContentState extends State<FrostDetailContent>
     with DetailPage<FrostDetailContent> {
   _Tab _tab = _Tab.overview;
+
+  /// Set when the episodes come into view (the tab, or another season), so
+  /// the list is brought to the episode it starts on once its tiles exist.
+  bool _showStartEpisode = false;
   _Seg? _seg;
   int? _season;
   bool _overviewOpen = false;
@@ -241,7 +246,10 @@ class _FrostDetailContentState extends State<FrostDetailContent>
 
   void _selectTab(_Tab tab) {
     if (_tab == tab) return;
-    setState(() => _tab = tab);
+    setState(() {
+      _tab = tab;
+      _showStartEpisode = tab == _Tab.episodes;
+    });
     final type = _vm.item?.type;
     if (tab == _Tab.episodes &&
         !_vm.isSeerrOnly &&
@@ -270,6 +278,8 @@ class _FrostDetailContentState extends State<FrostDetailContent>
   void _goHome() {
     setState(() => _tab = _Tab.overview);
     widget.initialFocusNode?.requestFocus();
+    // Play may already hold focus, and then no focus change rechecks it.
+    _trackHome();
   }
 
   void _enter(FocusNode? node) {
@@ -485,6 +495,30 @@ class _FrostDetailContentState extends State<FrostDetailContent>
     return index < 0 ? 0 : index;
   }
 
+  /// Focus scrolls the list to a tile only once it lands there, so a mouse
+  /// or a touch would otherwise see wherever the list was left: it opens on
+  /// the start episode, or at the top of a season without it. Not on a
+  /// phone, whose tiles scroll with the page: that would take the tabs and
+  /// the season picker out of view.
+  void _scrollToStartEpisode(
+    List<AggregatedItem> episodes, {
+    required bool phone,
+  }) {
+    if (!_showStartEpisode || episodes.isEmpty) return;
+    _showStartEpisode = false;
+    if (phone) return;
+    final index = _startEpisode();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final context = _node(_Tab.episodes, index).context;
+      if (!mounted || context == null || !context.mounted) return;
+      if (index > 0) {
+        Scrollable.ensureVisible(context, alignment: 0.2);
+      } else {
+        Scrollable.maybeOf(context)?.position.jumpTo(0);
+      }
+    });
+  }
+
   List<_Poster> _libraryPosters(DetailSectionVisibility sections) {
     if (_vm.isSeerrOnly || !sections.shows(DetailSection.moreLikeThis)) {
       return const [];
@@ -593,7 +627,11 @@ class _FrostDetailContentState extends State<FrostDetailContent>
   ) {
     final locale = Localizations.localeOf(context).toString();
     final released = item.premiereDate;
-    final runtime = item.runtime;
+    final source = selectedMediaSourceForItem(
+      item,
+      widget.selectedMediaSourceId,
+    );
+    final runtime = detailRuntimeForItem(item, source, episodes: _vm.episodes);
     final crew = sections.shows(DetailSection.crew);
     final studios = sections.shows(DetailSection.studios)
         ? _names(item.studios)
@@ -604,8 +642,7 @@ class _FrostDetailContentState extends State<FrostDetailContent>
       if (studios != null) _Row(l10n.studios, studios),
       if (released != null)
         _Row(l10n.releaseDateLabel, DateFormat.yMMMd(locale).format(released)),
-      if (runtime != null && runtime > Duration.zero)
-        _Row(l10n.runtimeLabel, formatRuntimeShort(runtime)),
+      if (runtime != null) _Row(l10n.runtimeLabel, formatRuntimeShort(runtime)),
       if (item.officialRating case final rating? when rating.isNotEmpty)
         _Row(l10n.detailMetadataParentalRating, rating),
       if (directors != null)
@@ -614,10 +651,6 @@ class _FrostDetailContentState extends State<FrostDetailContent>
       if (item.genres.isNotEmpty) _Row(l10n.genres, item.genres.join(', ')),
     ];
 
-    final source = selectedMediaSourceForItem(
-      item,
-      widget.selectedMediaSourceId,
-    );
     final streams = source == null
         ? const <Map<String, dynamic>>[]
         : mediaSourceStreams(source);
@@ -806,8 +839,8 @@ class _FrostDetailContentState extends State<FrostDetailContent>
   }
 
   /// The art, blurred and dimmed, behind everything. It's decoded small and
-  /// stretched, which softens it for nothing where a live blur costs too
-  /// much.
+  /// stretched, which softens it for nothing, and any blur on top is drawn
+  /// once rather than on every frame.
   Widget _environment(AggregatedItem item) {
     final url = ownBackdropUrl(item);
     final showImage = widget.prefs.get(UserPreferences.detailsBackdropEnabled);
@@ -816,27 +849,21 @@ class _FrostDetailContentState extends State<FrostDetailContent>
       children: [
         ColoredBox(color: AppColorScheme.background),
         if (showImage && url != null)
-          ImageFiltered(
-            enabled: GlassSettings.blursBackdrop,
-            imageFilter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-            child: OfflineAwareImage(
-              imageUrl: url,
-              fit: BoxFit.cover,
-              minDecodeWidth: 48,
-              maxDecodeWidth: 96,
-              filterQuality: FilterQuality.medium,
-              errorWidget: (_, _, _) => const SizedBox.shrink(),
-            ),
+          BoundedNetworkImage(
+            imageUrl: url,
+            fit: BoxFit.cover,
+            minWidth: 48,
+            maxWidth: 96,
+            blurSigma: GlassSettings.blursBackdrop ? 12 : 0,
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
           ),
         ColoredBox(color: _shade(0.55)),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: Alignment(0, -0.1),
-              radius: 0.9,
-              colors: [_shade(0), _shade(0.5)],
-              stops: [0.35, 1],
-            ),
+        BakedGradient(
+          gradient: RadialGradient(
+            center: Alignment(0, -0.1),
+            radius: 0.9,
+            colors: [_shade(0), _shade(0.5)],
+            stops: [0.35, 1],
           ),
         ),
       ],
@@ -898,6 +925,7 @@ class _FrostDetailContentState extends State<FrostDetailContent>
       maxVisibleButtonsOverride: prefLimit > 0
           ? math.min(prefLimit + 1, cap)
           : cap,
+      capsAll: true,
       actionsExpanded: widget.actionsExpanded,
       onActionsExpandedChanged: widget.onActionsExpandedChanged,
       omitTrackButtons: true,
@@ -947,22 +975,18 @@ class _FrostDetailContentState extends State<FrostDetailContent>
                   fit: StackFit.expand,
                   children: [
                     _art(item),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.bottomCenter,
-                          end: Alignment.topCenter,
-                          colors: [_shade(0.95), _shade(0.74), _shade(0)],
-                          stops: [0, 0.5, 0.8],
-                        ),
+                    BakedGradient(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: [_shade(0.95), _shade(0.74), _shade(0)],
+                        stops: [0, 0.5, 0.8],
                       ),
                     ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [_shade(0.5), _shade(0)],
-                          stops: [0, 0.62],
-                        ),
+                    BakedGradient(
+                      gradient: LinearGradient(
+                        colors: [_shade(0.5), _shade(0)],
+                        stops: [0, 0.62],
                       ),
                     ),
                   ],
@@ -1519,6 +1543,7 @@ class _FrostDetailContentState extends State<FrostDetailContent>
               item,
               widget.selectedMediaSourceId,
             ),
+            episodes: _vm.episodes,
             upcomingEpisode: _vm.upcomingEpisode,
             seerrStatus: _vm.isSeerrOnly ? null : seerrItemStatus(_vm),
           ),
@@ -1813,6 +1838,7 @@ class _FrostDetailContentState extends State<FrostDetailContent>
       onPick: (index) => setState(() {
         _season = numbers[index];
         _memory.remove(_Tab.episodes);
+        _showStartEpisode = true;
       }),
       onDown: () => _node(_Tab.episodes, _startEpisode()).requestFocus(),
       phone: phone,
@@ -1821,6 +1847,7 @@ class _FrostDetailContentState extends State<FrostDetailContent>
 
   List<Widget> _episodeTiles({required bool phone, VoidCallback? upFromTop}) {
     final episodes = _episodes;
+    _scrollToStartEpisode(episodes, phone: phone);
     return [
       for (final (index, episode) in episodes.indexed)
         _episodeTile(
@@ -2679,6 +2706,7 @@ class _FrostDetailContentState extends State<FrostDetailContent>
                 item,
                 widget.selectedMediaSourceId,
               ),
+              episodes: _vm.episodes,
               upcomingEpisode: _vm.upcomingEpisode,
               seerrStatus: _vm.isSeerrOnly ? null : seerrItemStatus(_vm),
             ),

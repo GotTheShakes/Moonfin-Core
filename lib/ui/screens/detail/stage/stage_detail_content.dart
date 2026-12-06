@@ -367,7 +367,9 @@ class _StageDetailContentState extends State<StageDetailContent>
                     ),
                   ),
                 ),
-              ColoredBox(color: AppColors.black.withValues(alpha: alpha)),
+              ColoredBox(
+                color: AppColorScheme.scrim.withValues(alpha: alpha),
+              ),
             ],
           );
         },
@@ -409,13 +411,16 @@ class _StageDetailContentState extends State<StageDetailContent>
   }
 
   Widget _buildActions(bool landscape, double columnWidth) {
-    // Play, three circles and the ellipsis are what fit under the poster, so
-    // that's the most this style shows whatever the button limit says.
+    // On a desktop or TV the row beside the poster fits as many circles as
+    // the column holds at the current scale, up to the button limit. Phones
+    // and narrow windows are capped at five.
     final kidsMode = widget.prefs.get(UserPreferences.kidsModeEnabled);
     final prefLimit = widget.prefs.get(UserPreferences.detailButtonsMaxVisible);
-    final maxVisible = kidsMode
+    final limit = prefLimit > 0 ? prefLimit + 1 : null;
+    final measured = landscape && !detailIsCompact(context);
+    final int? maxVisible = kidsMode
         ? 4
-        : (prefLimit > 0 ? math.min(prefLimit + 1, 5) : 5);
+        : (measured ? limit : math.min(limit ?? 5, 5));
 
     // Down from the buttons skips the column beside them on a TV, since that
     // column is reached by going right.
@@ -458,6 +463,7 @@ class _StageDetailContentState extends State<StageDetailContent>
       rowMaxWidth: landscape ? columnWidth : null,
       overflowAsMenu: !kidsMode,
       maxVisibleButtonsOverride: maxVisible,
+      capsAll: true,
       actionsExpanded: widget.actionsExpanded,
       onActionsExpandedChanged: widget.onActionsExpandedChanged,
       omitTrackButtons: true,
@@ -513,6 +519,7 @@ class _StageDetailContentState extends State<StageDetailContent>
         DetailMetadataRow(
           item: item,
           selectedMediaSource: selectedSource,
+          episodes: _vm.episodes,
           upcomingEpisode: _vm.upcomingEpisode,
           seerrStatus: seerrItemStatus(_vm),
         ),

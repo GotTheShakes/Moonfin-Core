@@ -36,6 +36,7 @@ import '../../data/services/connectivity_service.dart';
 import '../../data/services/cast/cast_service.dart';
 import '../../data/services/crash_report_service.dart';
 import '../../data/services/download_notification_service.dart';
+import '../../data/services/ios_widget_service.dart';
 import '../../data/services/topshelf_service.dart';
 import '../../data/services/tv_channels_service.dart';
 import '../../data/services/watch_next_service.dart';
@@ -76,6 +77,7 @@ import '../models/user.dart';
 import 'server_repository.dart';
 import 'user_repository.dart';
 import '../../watch_party/silo_watch_party_manager.dart';
+import '../../preview/preview_mode.dart';
 
 enum SessionState { ready, restoring, switching }
 
@@ -268,13 +270,19 @@ class SessionRepository {
     String? password,
     bool validateToken = false,
   }) => _whileChangingAccount(
-    () => _switchCurrentSession(
-      serverId: serverId,
-      userId: userId,
-      username: username,
-      password: password,
-      validateToken: validateToken,
-    ),
+    () async {
+      final switched = await _switchCurrentSession(
+        serverId: serverId,
+        userId: userId,
+        username: username,
+        password: password,
+        validateToken: validateToken,
+      );
+      // Widgets kept for this account would outlive a failed sign-in.
+      if (!switched && PlatformDetection.isIOS) await IosWidgetService.clear();
+      return switched;
+    },
+    keepWidgetsOf: (serverId: serverId, userId: userId),
   );
 
   Future<bool> _switchCurrentSession({
@@ -1170,10 +1178,16 @@ class SessionRepository {
     } catch (_) {}
   }
 
-  Future<T> _whileChangingAccount<T>(Future<T> Function() change) async {
+  Future<T> _whileChangingAccount<T>(
+    Future<T> Function() change, {
+    ({String serverId, String userId})? keepWidgetsOf,
+  }) async {
     _accountSelectionGeneration++;
     _accountChangesInProgress++;
     try {
+      if (PlatformDetection.isIOS) {
+        await IosWidgetService.clear(keep: keepWidgetsOf);
+      }
       return await change();
     } finally {
       _accountChangesInProgress--;
@@ -1301,6 +1315,7 @@ class SessionRepository {
   }
 
   Future<void> _reportRemoteCapabilities(MediaServerClient client) async {
+    if (PreviewMode.active) return;
     try {
       await client.sessionApi.reportCapabilities({
         'PlayableMediaTypes': const ['Audio', 'Video'],
@@ -1340,6 +1355,14 @@ class SessionRepository {
       default:
         break;
     }
+  }
+
+  /// The theme preview's sample session, which has no server to sign in to.
+  /// The caller registers the sample client and user.
+  void startPreviewSession(String serverId, String userId) {
+    _activeServerId = serverId;
+    _activeUserId = userId;
+    _setState(SessionState.ready);
   }
 
   /// Marks [userId] on [serverId] as the active session without starting

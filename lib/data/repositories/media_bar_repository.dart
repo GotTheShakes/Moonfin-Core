@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:get_it/get_it.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:server_core/server_core.dart';
@@ -11,6 +12,8 @@ import 'package:server_core/server_core.dart';
 import '../../preference/home_section_config.dart';
 import '../../preference/preference_constants.dart';
 import '../../preference/user_preferences.dart';
+import '../../util/artwork_request_size.dart';
+import '../../util/device_performance.dart';
 import '../../util/tmdb_thumb.dart';
 import '../models/calendar_entry.dart';
 import '../models/media_bar_slide_item.dart';
@@ -939,7 +942,9 @@ class MediaBarRepository {
 
   /// Episodes under [parentId] that aired within the window, newest first.
   /// The server may ignore the date floor or list episodes it only knows from
-  /// metadata, so [mediaBarNewReleaseOf] checks every one again.
+  /// metadata, so [mediaBarNewReleaseOf] checks every one again. With Hide
+  /// Watched on, watched ones are left out, so a caught-up series neither
+  /// shows nor gets a label.
   Future<List<Map<String, dynamic>>> _recentEpisodes({
     String? parentId,
     required int limit,
@@ -953,6 +958,9 @@ class MediaBarRepository {
           sortBy: 'PremiereDate',
           sortOrder: 'Descending',
           minPremiereDate: DateTime.now().subtract(Duration(days: days)),
+          filters: _prefs.get(UserPreferences.hideWatchedInRecentRows)
+              ? const ['IsUnplayed']
+              : null,
           limit: limit,
           fields: 'DateCreated',
           enableTotalRecordCount: false,
@@ -1269,6 +1277,21 @@ class MediaBarRepository {
     }
   }
 
+  // Only Aya gets a screen-wide backdrop. The other layouts preload about a
+  // dozen slides, which at this size would outgrow a TV's image cache.
+  int get _backdropWidth {
+    final mode = UserPreferences.normalizeMediaBarMode(
+      _prefs.get(UserPreferences.mediaBarMode),
+    );
+    if (mode != UserPreferences.mediaBarModeAya ||
+        _prefs.resolveDevicePerformanceTier() ==
+            DevicePerformanceTier.reduced) {
+      return 1280;
+    }
+    final view = WidgetsBinding.instance.platformDispatcher.implicitView;
+    return screenBackdropRequestWidth(view?.physicalSize.width ?? 0);
+  }
+
   MediaBarSlideItem _toSlideItem(Map<String, dynamic> data) {
     final itemId = data['Id']?.toString() ?? '';
     final serverId = data['ServerId']?.toString() ?? '';
@@ -1279,7 +1302,7 @@ class MediaBarRepository {
         ? _client.imageApi.getBackdropImageUrl(
             itemId,
             tag: backdropTags[0] as String,
-            maxWidth: 1280,
+            maxWidth: _backdropWidth,
           )
         : null;
 
@@ -1360,10 +1383,16 @@ bool isRecentlyAiredEpisode(
 int _seasonOf(Map<String, dynamic> episode) =>
     (episode['ParentIndexNumber'] as num?)?.toInt() ?? 0;
 
-/// When an episode aired. Only called on episodes that passed
-/// [isRecentlyAiredEpisode], so the date is there.
-DateTime _airedAt(Map<String, dynamic> episode) =>
-    DateTime.parse(episode['PremiereDate'] as String).toUtc();
+int _episodeOf(Map<String, dynamic> episode) =>
+    (episode['IndexNumber'] as num?)?.toInt() ?? 0;
+
+/// The UTC day an episode aired. Only called on episodes that passed
+/// [isRecentlyAiredEpisode], so the date is there. Servers stamp episodes
+/// out the same day with arbitrary times, so those go by their number.
+DateTime _airedOn(Map<String, dynamic> episode) {
+  final aired = DateTime.parse(episode['PremiereDate'] as String).toUtc();
+  return DateTime.utc(aired.year, aired.month, aired.day);
+}
 
 /// The air day of an episode in UTC, or null when it has no air date.
 String? _airDay(Map<String, dynamic> episode) {
@@ -1441,7 +1470,10 @@ MediaBarNewReleaseInfo? mediaBarNewReleaseOf(
   final inSeason = [
     for (final episode in aired)
       if (_seasonOf(episode) == season) episode,
-  ]..sort((a, b) => _airedAt(a).compareTo(_airedAt(b)));
+  ]..sort((a, b) {
+      final byDay = _airedOn(a).compareTo(_airedOn(b));
+      return byDay != 0 ? byDay : _episodeOf(a).compareTo(_episodeOf(b));
+    });
   final latest = inSeason.last;
 
   return MediaBarNewReleaseInfo(

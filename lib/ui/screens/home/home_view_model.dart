@@ -20,6 +20,7 @@ import '../../../data/repositories/user_views_repository.dart';
 import '../../../data/utils/latest_media_row_normalizer.dart';
 import '../../../data/services/connectivity_service.dart';
 import '../../../data/services/home_row_cache_store.dart';
+import '../../../data/services/ios_widget_service.dart';
 import '../../../data/services/row_data_source.dart';
 import '../../../data/services/topshelf_service.dart';
 import '../../../data/services/tv_channels_service.dart';
@@ -367,10 +368,25 @@ class HomeViewModel extends ChangeNotifier {
   /// [newSectionsOnly] loads just the sections that have no rows yet, such as
   /// the Seerr rows that show up once Seerr signs in, and leaves the others
   /// as they are.
+  ///
+  /// Home's rows go out as background requests, so a screen opened while
+  /// they load gets its own requests through first.
   Future<void> load({
     bool preserveExisting = false,
     bool forceRefresh = false,
     bool newSectionsOnly = false,
+  }) => runAsBackgroundRequests(
+    () => _load(
+      preserveExisting: preserveExisting,
+      forceRefresh: forceRefresh,
+      newSectionsOnly: newSectionsOnly,
+    ),
+  );
+
+  Future<void> _load({
+    required bool preserveExisting,
+    required bool forceRefresh,
+    required bool newSectionsOnly,
   }) async {
     _checkAndTriggerDailyExternalRowsRefresh();
     if (_isLoading) {
@@ -714,6 +730,7 @@ class HomeViewModel extends ChangeNotifier {
 
       _saveRowCache();
       _topShelf.update(_rows);
+      _updateIosWidget();
       _watchNext.update(_rows);
       _tvChannels.update();
     } finally {
@@ -770,6 +787,7 @@ class HomeViewModel extends ChangeNotifier {
       rows ??= List<HomeRow>.of(_rows);
       rows[i] = _rows[i].copyWith(items: patched);
     }
+    _updateIosWidget();
     if (rows == null) return;
     _rows = rows;
     notifyListeners();
@@ -1175,8 +1193,18 @@ class HomeViewModel extends ChangeNotifier {
     }
     _saveRowCache();
     _topShelf.update(_rows);
+    _updateIosWidget(playbackOnly: true);
     _watchNext.update(_rows);
     _tvChannels.update();
+  }
+
+  void _updateIosWidget({bool playbackOnly = false}) {
+    IosWidgetService.scheduleRefresh(
+      _dataSource,
+      ownerClient: _client,
+      ownerUserId: _ownerUserId,
+      playbackOnly: playbackOnly,
+    );
   }
 
   /// Refetches the row with [rowId] and replaces it in place, or removes it when
@@ -1982,7 +2010,7 @@ class HomeViewModel extends ChangeNotifier {
     return _loadRecentRows(
       load: (lib, type) =>
           _dataSource.loadLatestMedia(lib.id, lib.name, _serverId, type),
-      sortKey: (item) => _parseDate(item.rawData['DateCreated']),
+      sortKey: latestAddedDate,
       idPrefix: 'latest',
       rowType: HomeRowType.latestMedia,
       mergedTitle: (l10n, descriptor) => l10n.latestLibraryName(descriptor),
@@ -2078,20 +2106,12 @@ class HomeViewModel extends ChangeNotifier {
       // The same title can sit in more than one library, so it is kept once.
       final seenIds = <String>{};
       final allItems = [
-        for (final row in loadedRows)
-          for (final item in row.items)
-            if (seenIds.add(item.id)) item,
+        for (final item in mergeNewestFirst([
+          for (final row in loadedRows) row.items,
+        ], sortKey))
+          if (seenIds.add(item.id)) item,
       ];
       if (allItems.isEmpty) continue;
-
-      allItems.sort((a, b) {
-        final da = sortKey(a);
-        final db = sortKey(b);
-        if (da != null && db != null) return db.compareTo(da);
-        if (da != null) return -1;
-        if (db != null) return 1;
-        return 0;
-      });
 
       // Trimmed to the same length a single library row gets, so merging
       // changes what a row holds rather than how big it is.
@@ -2709,6 +2729,7 @@ class HomeViewModel extends ChangeNotifier {
   /// resume row, deduped the way [appendNewArrivals] does it.
   void _applyMergedResumeRows(HomeRow? resumeRow, HomeRow? nextUpRow) {
     if (resumeRow == null && nextUpRow == null) return;
+    _updateIosWidget(playbackOnly: true);
     final sorted = appendNewArrivals(const [], [
       ..._prefs.filterContinueWatching(resumeRow?.items ?? const []),
       ..._prefs.filterNextUp(nextUpRow?.items ?? const []),

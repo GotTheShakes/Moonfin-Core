@@ -41,7 +41,18 @@ after pushing if a hook complains about unpushed commits.
    re-added remote reference from the .pbxproj, or the build stays on the old
    engine or fails to resolve. Check that the traits still compile.
 
-Last upstream sync: 2026-12-03, fork main at 82ede7414 (101 commits), merged
+Last upstream sync: 2026-12-06, fork main at 485f6ec69 (330 commits), merged
+into `aether-fel` as 508253a6e (rollback point before it: a04896c5a), no engine
+change (still 22179bb). One conflict in `audio_preferences_screen.dart`: kept
+the fork's macOS Height channels switch and upstream's new audio delay sliders.
+Upstream added an Apple TV only "Atmos speaker layout" setting
+(`atmosSpeakerLayout`, default off) passed as `objectAudioRendering` in the
+LoadOptions init; the fork's macOS `heightChannels` override is set after it,
+so it still wins on the Mac. `flutter analyze lib test` 0 errors; Plex (105)
+and test/playback + test/data + detail + focus (3818) passed.
+DMG run 47604209043 passed (Xcode 26.3).
+
+Previous sync: 2026-12-03, fork main at 82ede7414 (101 commits), merged
 into `aether-fel` as c787c94cb (rollback point before it: 8d90a8848), no engine change.
 Upstream fixed the macOS back-key bug itself (e42c89616, #2621:
 `runAfterBackKeyUp` waits only on Android), so the fork's workaround was

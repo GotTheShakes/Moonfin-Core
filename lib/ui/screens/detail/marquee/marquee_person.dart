@@ -4,6 +4,7 @@ import '../../../../data/viewmodels/seerr_media_detail_view_model.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../../../../util/date_format_util.dart';
 import '../../../widgets/seerr/seerr_status_pill.dart';
+import '../person_dates.dart';
 
 // ---- Person -----------------------------------------------------------------
 
@@ -42,19 +43,11 @@ String? marqueePersonLine(
   required bool birthplace,
   DateTime? now,
 }) {
-  String format(DateTime d) => formatMediumDate(d, locale: locale);
-  final birth = person.premiereDate;
-  final death = person.endDate;
   final place = birthplace
       ? person.productionLocations.firstOrNull?.trim()
       : null;
-  final age = birth == null || death != null
-      ? null
-      : _ageAt(birth, now ?? DateTime.now());
   final parts = [
-    if (birth != null) l10n.born(format(birth)),
-    if (death != null) l10n.died(format(death)),
-    if (age != null && age > 0) l10n.age(age),
+    ...personDateParts(person, l10n, locale: locale, now: now),
     if (place != null && place.isNotEmpty) place,
   ];
   return parts.isEmpty ? null : parts.join(' · ');
@@ -71,15 +64,6 @@ String? marqueeRoleLine(AggregatedItem title) {
   return parts.isEmpty ? null : parts.join(' · ');
 }
 
-int _ageAt(DateTime birth, DateTime at) {
-  var age = at.year - birth.year;
-  if (at.month < birth.month ||
-      (at.month == birth.month && at.day < birth.day)) {
-    age--;
-  }
-  return age;
-}
-
 // ---- Seerr-only titles ------------------------------------------------------
 
 /// The track a Seerr title's status speaks for: the 4K one when only it has
@@ -90,11 +74,13 @@ SeerrQualityStatus _track(SeerrMediaDetailState state) =>
     : state.hd;
 
 /// What a title not in the library says where a library title shows its
-/// file: "Not in your library · Requested Nov 28 · Pending".
+/// file: "Not in your library · Requested Nov 28 · Pending". With [pills]
+/// the Seerr pill sits there instead, so the line keeps only the date.
 List<String> marqueeSeerrStatusParts(
   SeerrMediaDetailState state,
   AppLocalizations l10n, {
   required String locale,
+  bool pills = false,
 }) {
   final track = _track(state);
   final request =
@@ -102,11 +88,11 @@ List<String> marqueeSeerrStatusParts(
   final asked = DateTime.tryParse(request?.createdAt ?? '')?.toLocal();
   final status = seerrStatusLabel(track, l10n);
   return [
-    l10n.marqueeNotInLibrary,
+    if (!pills) l10n.marqueeNotInLibrary,
     if (asked != null)
       l10n.marqueeRequestedOn(formatShortDate(asked, locale: locale)),
     // "Not requested" says nothing the Request button doesn't.
-    if (status != l10n.notRequestedStatus) status,
+    if (!pills && status != l10n.notRequestedStatus) status,
   ];
 }
 

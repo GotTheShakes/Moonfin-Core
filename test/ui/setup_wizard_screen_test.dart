@@ -54,6 +54,11 @@ class _FakeSync extends Fake implements PluginSyncService {
   @override
   bool get seerrAvailable => false;
 
+
+  @override
+
+  bool get seerrEntryAvailable => false;
+
   @override
   bool get calendarAvailable => false;
 
@@ -87,6 +92,7 @@ int _litRows(WidgetTester tester) => tester
     )
     .length;
 
+// Needs its own test process, see the TV group.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 

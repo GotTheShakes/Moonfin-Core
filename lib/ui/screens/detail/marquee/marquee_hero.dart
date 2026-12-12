@@ -6,9 +6,11 @@ import '../../../../l10n/app_localizations.dart';
 import '../../../../preference/detail_section_layout.dart';
 import '../../../../preference/user_preferences.dart';
 import '../../../../util/original_title.dart';
+import '../../../../util/overview_text.dart';
 import '../../../widgets/logo_view.dart';
 import '../../../widgets/offline_aware_image.dart';
 import '../../../widgets/rating_display.dart';
+import '../detail_logo.dart';
 import '../item_detail_screen.dart';
 import 'marquee_info_line.dart';
 import 'marquee_layout.dart';
@@ -45,10 +47,6 @@ class MarqueeHero extends StatelessWidget {
   final VoidCallback onSynopsisUp;
   final VoidCallback onSynopsisDown;
 
-  /// The line under the logo in place of the item's own: a picked season's
-  /// name on the Series tab.
-  final String? titleLine;
-
   /// Keeps the same height whatever the item: the ratings line and the
   /// synopsis keep their room even when empty or still loading, so the rows
   /// below don't move as picks change. TV and desktop series pages.
@@ -57,6 +55,10 @@ class MarqueeHero extends StatelessWidget {
   /// Said after NOW SHOWING: a collection's "3 films". A person's kicker
   /// is this alone ("In 42 titles").
   final String? kickerNote;
+
+  /// The pills show elsewhere on the page (after a show's Seasons title),
+  /// so the info line keeps its text only.
+  final bool pillsElsewhere;
 
   const MarqueeHero({
     super.key,
@@ -73,9 +75,9 @@ class MarqueeHero extends StatelessWidget {
     required this.synopsisNode,
     required this.onSynopsisUp,
     required this.onSynopsisDown,
-    this.titleLine,
     this.steady = false,
     this.kickerNote,
+    this.pillsElsewhere = false,
   });
 
   @override
@@ -214,6 +216,7 @@ class MarqueeHero extends StatelessWidget {
             vm: vm,
             selectedMediaSourceId: selectedMediaSourceId,
             metrics: m,
+            parts: _infoParts,
           ),
         ],
         if (synopsis != null) ...[SizedBox(height: m.gap * 0.8), synopsis],
@@ -240,20 +243,18 @@ class MarqueeHero extends StatelessWidget {
   /// An episode or a season shows its show's logo and name.
   bool get _partOfShow => item.type == 'Episode' || item.type == 'Season';
 
-  String? get _logoTag => sections.shows(DetailSection.logo)
-      ? item.logoImageTag ?? (_partOfShow ? item.seriesLogoImageTag : null)
-      : null;
+  ({String id, String tag})? get _logo => detailLogoRef(item, sections);
 
-  String? get _logoId => item.logoImageTag != null
-      ? item.id
-      : (_partOfShow ? item.seriesId : null);
+  /// A title not in the library has its pills beside the strip.
+  MarqueeInfoParts get _infoParts => vm.isSeerrOnly || pillsElsewhere
+      ? MarqueeInfoParts.text
+      : MarqueeInfoParts.all;
 
-  bool get _hasLogo => _logoTag != null && (_logoId?.isNotEmpty ?? false);
+  bool get _hasLogo => _logo != null;
 
   /// The line under the logo: an episode's number and name, a season's
   /// name, else the tagline.
   String? _titleLineOf(AppLocalizations l10n) {
-    if (titleLine != null) return titleLine;
     if (item.type == 'Episode') {
       return [?marqueeEpisodeCode(item, l10n), item.name].join(' · ');
     }
@@ -261,7 +262,7 @@ class MarqueeHero extends StatelessWidget {
     // A collection's name, under its logo; without one the name is already
     // the title in the logo's box.
     if (item.type == 'BoxSet' && _hasLogo) return item.name;
-    return sections.shows(DetailSection.tagline) ? item.tagline : null;
+    return detailTagline(item, sections);
   }
 
   /// The logo in its box, or the title as text at the foot of the same box.
@@ -270,12 +271,13 @@ class MarqueeHero extends StatelessWidget {
   Widget _mark(Size size, {bool hug = false}) {
     final m = metrics;
     final align = m.isPhone ? Alignment.bottomCenter : Alignment.bottomLeft;
-    final child = _hasLogo
+    final logo = _logo;
+    final child = logo != null
         ? LogoView(
             imageUrl: vm.imageApi.getLogoImageUrl(
-              _logoId!,
+              logo.id,
               maxWidth: 700,
-              tag: _logoTag,
+              tag: logo.tag,
             ),
             maxWidth: size.width,
             maxHeight: size.height,
@@ -359,11 +361,13 @@ class MarqueeHero extends StatelessWidget {
     final beside = _coverHero && !phone;
 
     final text = <Widget>[
-      // Steady, the line keeps its room while empty: a show with no tagline
-      // gets a season's name once a poster is picked, and the rows below
-      // must not move.
+      // Steady, the line keeps its room while empty, so the rows below don't
+      // move from one pick to the next. Not on the Series tab: a picked
+      // season keeps the show's line, so the row is only there with a
+      // tagline.
       if (!_coverHero &&
-          ((tagline != null && tagline.isNotEmpty) || steady)) ...[
+          ((tagline != null && tagline.isNotEmpty) ||
+              (steady && item.type != 'Series'))) ...[
         SizedBox(height: m.gap),
         Text(
           tagline ?? '',
@@ -376,8 +380,7 @@ class MarqueeHero extends StatelessWidget {
             // A tagline in italic; a name (episode, season, collection)
             // upright.
             fontStyle:
-                titleLine == null &&
-                    !episode &&
+                !episode &&
                     item.type != 'Season' &&
                     !(item.type == 'BoxSet' && _hasLogo)
                 ? FontStyle.italic
@@ -410,6 +413,7 @@ class MarqueeHero extends StatelessWidget {
                     vm: vm,
                     selectedMediaSourceId: selectedMediaSourceId,
                     metrics: m,
+                    parts: _infoParts,
                   ),
                 ),
                 if (ratings != null)
@@ -430,6 +434,7 @@ class MarqueeHero extends StatelessWidget {
             vm: vm,
             selectedMediaSourceId: selectedMediaSourceId,
             metrics: m,
+            parts: _infoParts,
           ),
       ],
       if (ratings != null && !inlineRatings) ...[
@@ -448,7 +453,15 @@ class MarqueeHero extends StatelessWidget {
         else
           ratings,
       ],
-      if (synopsis != null && !beside) ...[SizedBox(height: m.gap), synopsis],
+      // On the Series tab a picked season changes the synopsis and nothing
+      // else, so it fades on its own. Elsewhere it fades with the rest.
+      if (synopsis != null && !beside) ...[
+        SizedBox(height: m.gap),
+        if (item.type == 'Series')
+          _fadeIn(synopsis, key: 'synopsis|${overview ?? ''}')
+        else
+          synopsis,
+      ],
     ];
     final lines = <Widget>[
       // The phone has no kicker: centered over the art it reads as clutter.
@@ -500,11 +513,12 @@ class MarqueeHero extends StatelessWidget {
   }
 
   /// Steady, the text that changes with a pick fades in on each new one, as
-  /// home's info area does, rather than snapping.
-  Widget _fadeIn(Widget child) {
+  /// home's info area does, rather than snapping. [key] says what counts as
+  /// new: the item by default.
+  Widget _fadeIn(Widget child, {String? key}) {
     if (!steady) return child;
     return TweenAnimationBuilder<double>(
-      key: ValueKey('${item.id}|$titleLine'),
+      key: ValueKey(key ?? item.id),
       tween: Tween(begin: 0.25, end: 1),
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOut,

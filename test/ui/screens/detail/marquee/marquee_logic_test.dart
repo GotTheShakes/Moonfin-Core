@@ -200,6 +200,8 @@ void main() {
 
     test('a movie has no Cast & Crew tab, a Seerr title no Extras', () {
       expect(marqueeTabsFor('Movie'), all);
+      expect(marqueeTabsFor('Season'), all);
+      expect(marqueeTabsFor('Episode'), all);
       expect(marqueeTabsFor('Movie', seerrOnly: true), [
         MarqueeTab.main,
         MarqueeTab.similar,
@@ -863,6 +865,22 @@ void main() {
       expect(marqueeSeerrStatusParts(state(), l10n, locale: 'en'), [
         'Not in your library',
       ]);
+    });
+
+    test('with the pills beside it, the line keeps only the date', () {
+      expect(
+        marqueeSeerrStatusParts(
+          state(requests: [pending]),
+          l10n,
+          locale: 'en',
+          pills: true,
+        ),
+        ['Requested Nov 28'],
+      );
+      expect(
+        marqueeSeerrStatusParts(state(), l10n, locale: 'en', pills: true),
+        isEmpty,
+      );
     });
 
     test('the stub is the quality asked for, else nothing', () {

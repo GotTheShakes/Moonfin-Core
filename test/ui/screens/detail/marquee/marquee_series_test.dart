@@ -13,6 +13,7 @@ import 'package:go_router/go_router.dart';
 import 'package:moonfin/ui/navigation/destinations.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:moonfin/data/models/aggregated_item.dart';
+import 'package:moonfin/data/models/upcoming_episode_info.dart';
 import 'package:moonfin/data/repositories/mdblist_repository.dart';
 import 'package:moonfin/data/repositories/offline_repository.dart';
 import 'package:moonfin/data/repositories/tmdb_repository.dart';
@@ -22,11 +23,16 @@ import 'package:moonfin/data/services/media_server_client_factory.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
 import 'package:moonfin/data/services/row_data_source.dart';
 import 'package:moonfin/data/services/theme_music_service.dart';
+import 'package:moonfin/data/services/upcoming_episode_service.dart';
+import 'package:moonfin/data/services/user_data_sync.dart';
+import 'package:moonfin/ui/navigation/focus_route_observer.dart';
+import 'package:moonfin/ui/navigation/route_lifecycle_observer.dart';
 import 'package:moonfin/l10n/app_localizations.dart';
 import 'package:moonfin/preference/preference_constants.dart'
     show DetailScreenStyle, RecommendationSystemSource;
 import 'package:moonfin/preference/user_preferences.dart';
 import 'package:moonfin/ui/screens/detail/item_detail_screen.dart';
+import 'package:moonfin/ui/screens/detail/marquee/marquee_hero.dart';
 import 'package:moonfin/ui/screens/detail/marquee/marquee_lists.dart';
 import 'package:moonfin/ui/screens/detail/marquee/marquee_phone_episodes.dart';
 import 'package:moonfin/ui/screens/detail/marquee/marquee_series.dart';
@@ -115,11 +121,19 @@ class _ItemsApi extends Mock implements ItemsApi {
     ],
   };
 
+  /// Holds the show's seasons back until completed.
+  Completer<void>? seasonsGate;
+
   @override
   Future<Map<String, dynamic>> getSeasons(
     String seriesId, {
     String? fields,
-  }) async => {
+  }) async {
+    await seasonsGate?.future;
+    return _seasons;
+  }
+
+  Map<String, dynamic> get _seasons => {
     'Items': [
       for (final n in [1, 2])
         {
@@ -215,11 +229,23 @@ class _BackgroundService extends Fake implements BackgroundService {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+class _Upcoming extends Fake implements UpcomingEpisodeService {
+  @override
+  UpcomingEpisodeInfo? getCached(String seriesId) => UpcomingEpisodeInfo(
+    seasonNumber: 3,
+    episodeNumber: 1,
+    airDate: DateTime.now().add(const Duration(days: 30)),
+  );
+}
+
 class _ThemeMusic extends Fake implements ThemeMusicService {
   final played = <String>[];
 
   @override
   Future<void> playForItem(AggregatedItem item) async => played.add(item.id);
+
+  @override
+  Future<void> fadeOutAndStop() async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
@@ -261,6 +287,7 @@ void main() {
     when(() => factory.clientForServerOrActive(any())).thenReturn(client);
     final plugin = _PluginSync();
     when(() => plugin.seerrAvailable).thenReturn(false);
+    when(() => plugin.seerrEntryAvailable).thenReturn(false);
     when(() => plugin.pluginAvailable).thenReturn(false);
     when(() => plugin.calendarAvailable).thenReturn(false);
     final tmdb = TmdbRepository(client);
@@ -325,6 +352,7 @@ void main() {
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
               routerConfig: GoRouter(
+                observers: [FocusRouteObserver(), routeLifecycleObserver],
                 routes: [
                   GoRoute(
                     path: '/',
@@ -364,7 +392,7 @@ void main() {
     expect(find.text('Season 2'), findsWidgets);
     expect(find.text('Season 3'), findsNothing);
     expect(find.text('Remember my name.'), findsOneWidget);
-    expect(find.text('Seasons · 2'), findsOneWidget);
+    expect(find.text('2 Seasons'), findsOneWidget);
 
     // A season tab: its episodes, and the hero on the first one not
     // watched, by number and name.
@@ -684,6 +712,43 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
   });
 
+  testWidgets('on TV, back from playing an episode puts focus back on its '
+      'card', (tester) async {
+    await openShow(tester, layout: InterfaceLayout.tv, withPlayer: true);
+    Focus.of(tester.element(find.text('Season 2').first)).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 600));
+    itemsApi.pending['ep-2-1']!.complete(episode(2, 1));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(focusedRowTitle(), 'Season 2 · 2 episodes');
+
+    // Select on the episode in the hero plays it.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('player'), findsOneWidget);
+    // The page reloads the episode once playback is up.
+    itemsApi.pending['ep-2-1']?.complete(episode(2, 1));
+    await tester.pump(const Duration(milliseconds: 600));
+    // Stopping reports how far it got.
+    userDataSync.publish('ep-2-1', {
+      'PlaybackPositionTicks': 6000000000,
+      'PlayedPercentage': 30.0,
+      'Played': false,
+    });
+    addTearDown(userDataSync.reset);
+    await tester.pump(const Duration(milliseconds: 600));
+
+    GoRouter.of(tester.element(find.text('player'))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(focusedRowTitle(), 'Season 2 · 2 episodes');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 4));
+  });
+
   testWidgets('on TV the rows under the hero take focus without moving the '
       'page, and a season tab hands focus to its episode', (tester) async {
     await openShow(tester, layout: InterfaceLayout.tv);
@@ -783,7 +848,7 @@ void main() {
     });
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.text('The second season.'), findsOneWidget);
-    expect(find.text('Seasons · 2'), findsOneWidget);
+    expect(find.text('2 Seasons'), findsOneWidget);
 
     await tester.tap(find.text('Season 2').last);
     await tester.pump(const Duration(milliseconds: 600));
@@ -940,7 +1005,7 @@ void main() {
     }
 
     for (final (title, node) in [
-      ('Seasons · 2', 'detail-row-seasons'),
+      ('2 Seasons', 'detail-row-seasons'),
       ('Cast · 14', 'detail-people-cast'),
       ('More Like This', 'detail-row-similar'),
     ]) {
@@ -1189,6 +1254,29 @@ void main() {
     expect(itemsApi.pending.keys, containsAll(['ep-2-5', 'ep-2-6', 'ep-2-7']));
     expect(itemsApi.pending.keys, isNot(contains('ep-2-3')));
     expect(itemsApi.pending.keys, isNot(contains('ep-2-4')));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('on TV the picked episode telling the page nothing changed '
+      'leaves it alone', (tester) async {
+    await openShow(tester, layout: InterfaceLayout.tv);
+    await tester.pump(const Duration(seconds: 1));
+    Focus.of(tester.element(find.text('Season 2').first)).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 600));
+    itemsApi.pending['ep-2-1']!.complete(episode(2, 1));
+    await tester.pump(const Duration(milliseconds: 600));
+
+    final vm = tester.widget<MarqueeHero>(find.byType(MarqueeHero)).vm;
+    expect(vm.itemId, 'ep-2-1');
+    final tabs = tester.widget(find.byType(MarqueeTabs));
+    // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+    vm.notifyListeners();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(identical(tester.widget(find.byType(MarqueeTabs)), tabs), isTrue);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 4));
@@ -2320,5 +2408,397 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));
+  });
+
+
+  testWidgets('a page opened on a late season scrolls the tab bar to its '
+      'tab, though focus is elsewhere', (tester) async {
+    itemsApi.extraSeasons = 12;
+    MarqueeOpenOn.set(seriesId: 'show', seasonId: 'season-15');
+    await openShow(tester);
+    await tester.pump(const Duration(seconds: 1));
+
+    final bar = find.descendant(
+      of: find.byType(MarqueeTabs),
+      matching: find.byType(Scrollable),
+    );
+    final tab = find.descendant(
+      of: find.byType(MarqueeTabs),
+      matching: find.text('Season 15'),
+    );
+    final view = tester.getRect(bar.first);
+    final rect = tester.getRect(tab);
+    expect(rect.left, greaterThanOrEqualTo(view.left));
+    expect(rect.right, lessThanOrEqualTo(view.right));
+    // Scrolled, not focused: focus stays where the page put it.
+    expect(
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<MarqueeTabs>(),
+      isNull,
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('a picked poster without focus has its own look: a faint '
+      'ring and no zoom', (tester) async {
+    await openShow(tester);
+    final poster = find.text('Season 2').last;
+    await tester.ensureVisible(poster);
+    await tester.tap(poster);
+    await tester.pump(const Duration(milliseconds: 600));
+
+    final card = tester.widget<MediaCard>(
+      find.ancestor(of: poster, matching: find.byType(MediaCard)),
+    );
+    expect(card.externalIsFocused, isTrue);
+    expect(card.cardFocusExpansion, isFalse);
+    expect(card.suppressFocusGlow, isTrue);
+    expect(card.focusColor!.a, lessThan(1));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('a long press on a season poster picks it and opens its More '
+      'menu', (tester) async {
+    // One button on the row, so the rest are behind More.
+    await prefs.set(UserPreferences.detailButtonsMaxVisible, 1);
+    await openShow(tester);
+    final poster = find.text('Season 2').last;
+    await tester.ensureVisible(poster);
+    // Counted before, so a More label already on screen can't pass for the
+    // menu.
+    final before = find.text('More Actions').evaluate().length;
+    await tester.longPress(poster);
+    await tester.pump(const Duration(milliseconds: 300));
+    itemsApi.pending['season-2']!.complete({
+      'Id': 'season-2',
+      'Name': 'Season 2',
+      'Type': 'Season',
+      'IndexNumber': 2,
+      'SeriesId': 'show',
+      'SeriesName': 'The Show',
+      'Overview': 'The second season.',
+    });
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 600));
+
+    expect(find.text('The second season.'), findsOneWidget);
+    expect(find.text('More Actions').evaluate().length, before + 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('a season menu still waiting is dropped when another page '
+      'goes on top', (tester) async {
+    await prefs.set(UserPreferences.detailButtonsMaxVisible, 1);
+    await openShow(tester, withPlayer: true);
+    final poster = find.text('Season 2').last;
+    await tester.ensureVisible(poster);
+    await tester.longPress(poster);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Another page on top before the season is in.
+    GoRouter.of(tester.element(poster)).push(Destinations.audioPlayer);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    itemsApi.pending['season-2']!.complete({
+      'Id': 'season-2',
+      'Name': 'Season 2',
+      'Type': 'Season',
+      'IndexNumber': 2,
+      'SeriesId': 'show',
+      'SeriesName': 'The Show',
+    });
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('audio player'), findsOneWidget);
+    expect(find.text('More Actions'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('a picked season keeps the show\'s line under the logo: no '
+      'season name there', (tester) async {
+    await openShow(tester, item: {...show, 'Taglines': const []});
+    Finder underLogo(String text) => find.descendant(
+      of: find.byType(MarqueeHero),
+      matching: find.text(text),
+    );
+    final poster = find.text('Season 2').last;
+    await tester.ensureVisible(poster);
+    await tester.tap(poster);
+    await tester.pump(const Duration(milliseconds: 600));
+    itemsApi.pending['season-2']!.complete({
+      'Id': 'season-2',
+      'Name': 'Season 2',
+      'Type': 'Season',
+      'IndexNumber': 2,
+      'SeriesId': 'show',
+      'Overview': 'The second season.',
+    });
+    await tester.pump(const Duration(milliseconds: 600));
+
+    expect(find.text('The second season.'), findsOneWidget);
+    expect(underLogo('Season 2'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('on the Series tab a show\'s pills sit after the Seasons '
+      'title, not in the info line', (tester) async {
+    await openShow(
+      tester,
+      item: {
+        ...show,
+        'Status': 'Continuing',
+        'Genres': ['Drama'],
+      },
+    );
+    final pill = find.text('Continuing');
+    expect(pill, findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(MarqueeHero), matching: pill),
+      findsNothing,
+    );
+    expect(find.text('3 Seasons · Drama'), findsOneWidget);
+    final title = tester.getRect(find.text('2 Seasons'));
+    final rect = tester.getRect(pill);
+    expect(rect.left, greaterThan(title.right));
+    expect(rect.center.dy, moreOrLessEquals(title.center.dy, epsilon: 4));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('the next episode pill sits after the last season\'s title '
+      'only', (tester) async {
+    GetIt.instance.registerSingleton<UpcomingEpisodeService>(_Upcoming());
+    addTearDown(GetIt.instance.unregister<UpcomingEpisodeService>);
+    await openShow(tester);
+    final next = find.textContaining('(S3:E1)');
+    expect(next, findsOneWidget);
+
+    await tester.tap(find.text('Season 1').first);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(next, findsNothing);
+
+    await tester.tap(find.text('Season 2').first);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(next, findsOneWidget);
+    final title = tester.getRect(find.text('Season 2 · 2 episodes'));
+    final rect = tester.getRect(next);
+    expect(rect.left, greaterThan(title.right));
+    expect(rect.center.dy, moreOrLessEquals(title.center.dy, epsilon: 4));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('on TV, Up from the cast to the season posters brings the '
+      'page back to the top', (tester) async {
+    await openShow(
+      tester,
+      layout: InterfaceLayout.tv,
+      item: {
+        ...show,
+        'People': [
+          for (var i = 0; i < 14; i++)
+            {'Id': 'p$i', 'Name': 'Actor $i', 'Type': 'Actor'},
+        ],
+      },
+    );
+    tester.view.devicePixelRatio = 2;
+    await tester.pump(const Duration(seconds: 1));
+    ScrollPosition page() =>
+        tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+    bool focusIn(String label) {
+      final focus = FocusManager.instance.primaryFocus;
+      return focus != null &&
+          [focus, ...focus.ancestors].any((n) => n.debugLabel == label);
+    }
+
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    expect(focusIn('detail-people-cast'), isTrue);
+    expect(page().pixels, greaterThan(0));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(focusIn('detail-row-seasons'), isTrue);
+    expect(page().pixels, 0);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('a page opened on a season keeps its skeleton until the '
+      'seasons are in, rather than showing the Series tab first', (
+    tester,
+  ) async {
+    itemsApi.seasonsGate = Completer<void>();
+    MarqueeOpenOn.set(
+      seriesId: 'show',
+      seasonId: 'season-2',
+      episodeId: 'ep-2-1',
+    );
+    await openShow(tester);
+
+    expect(find.byType(MarqueeSkeleton), findsOneWidget);
+    expect(find.byType(MarqueeTabs), findsNothing);
+
+    itemsApi.seasonsGate!.complete();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(MarqueeSkeleton), findsNothing);
+    expect(find.text('Season 2 · 2 episodes'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('an episode page covered while it loads opens its show once '
+      'back on top', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.reset);
+    PlatformDetection.setInterfaceLayout(InterfaceLayout.desktop);
+    addTearDown(
+      () => PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic),
+    );
+    await prefs.set(
+      UserPreferences.detailScreenStyle,
+      DetailScreenStyle.marquee,
+    );
+    var opened = 0;
+    final router = GoRouter(
+      observers: [routeLifecycleObserver],
+      routes: [
+        GoRoute(path: '/', builder: (_, _) => const Text('home')),
+        GoRoute(
+          path: '/episode',
+          builder: (_, _) => const ItemDetailScreen(itemId: 'ep-2-1'),
+        ),
+        GoRoute(path: '/cover', builder: (_, _) => const Text('cover')),
+        GoRoute(
+          path: '/item/:id',
+          builder: (_, state) {
+            opened++;
+            return Text('page ${state.pathParameters['id']}');
+          },
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp.router(
+        theme: AppTheme.buildTheme(ThemeRegistry.active),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        routerConfig: router,
+      ),
+    );
+    unawaited(router.push('/episode'));
+    await tester.pump();
+    unawaited(router.push('/cover'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+
+    // The episode comes in under the other page: no redirect yet.
+    itemsApi.pending['ep-2-1']!.complete(episode(2, 1));
+    await tester.pump();
+    itemsApi.pending['show']?.complete(show);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(opened, 0);
+
+    // Back on top, it goes.
+    router.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('page show'), findsOneWidget);
+    expect(opened, 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('an episode card opens its show at once, without waiting for '
+      'the full episode', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.reset);
+    PlatformDetection.setInterfaceLayout(InterfaceLayout.desktop);
+    addTearDown(
+      () => PlatformDetection.setInterfaceLayout(InterfaceLayout.automatic),
+    );
+    await prefs.set(
+      UserPreferences.detailScreenStyle,
+      DetailScreenStyle.marquee,
+    );
+    final card = AggregatedItem(
+      id: 'ep-2-1',
+      serverId: 'http://test-server',
+      rawData: episode(2, 1),
+    );
+    var opened = 0;
+    final router = GoRouter(
+      routes: [
+        // Home, with the card the episode page opens from.
+        GoRoute(path: '/', builder: (_, _) => const Text('home')),
+        GoRoute(
+          path: '/episode',
+          builder: (_, _) => ItemDetailScreen(itemId: 'ep-2-1', cardItem: card),
+        ),
+        GoRoute(
+          path: '/item/:id',
+          builder: (_, state) {
+            opened++;
+            return Text('page ${state.pathParameters['id']}');
+          },
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp.router(
+        theme: AppTheme.buildTheme(ThemeRegistry.active),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        routerConfig: router,
+      ),
+    );
+    unawaited(router.push('/episode'));
+    await tester.pump();
+    await tester.pump();
+
+    // The show's page is on its way before the full episode came.
+    expect(opened, 1);
+    // It lands on the episode's page as that leaves, which builds it again:
+    // no second show page.
+    itemsApi.pending['ep-2-1']!.complete(episode(2, 1));
+    await tester.pump();
+    itemsApi.pending['show']!.complete(show);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('page show'), findsOneWidget);
+    expect(opened, 1);
+    final open = MarqueeOpenOn.take('show');
+    expect(open?.seasonId, 'season-2');
+    expect(open?.episodeId, 'ep-2-1');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 4));
   });
 }

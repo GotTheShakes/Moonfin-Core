@@ -386,6 +386,8 @@ jobs:
         with:
           name: macos-dmg
           path: Moonfin_macOS_v*.dmg
+          # Fork: keep only recent DMGs, to save Actions storage.
+          retention-days: 14
 
       # The App Store build signs with the Apple Distribution identity rather
       # than Developer ID, and needs the API key to fetch a Mac App Store

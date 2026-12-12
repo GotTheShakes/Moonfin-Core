@@ -41,7 +41,19 @@ after pushing if a hook complains about unpushed commits.
    re-added remote reference from the .pbxproj, or the build stays on the old
    engine or fails to resolve. Check that the traits still compile.
 
-Last upstream sync: 2026-12-06, fork main at 485f6ec69 (330 commits), merged
+Last upstream sync: 2026-12-12, fork main fast-forwarded to 6d991284a (331
+commits, by `git push` because the sync-fork API is blocked from Claude's
+sandbox), merged into `aether-fel` as 15a14efab (rollback point before it:
+eb3fbe8e9) with no conflicts and no engine change (still 22179bb). Upstream
+rebuilt the details screens (4b36bb8be); the fork's Seerr-on-Plex swap
+(`_swapIfInLibrary`, `ratingKey`) came through and is still not fixed
+upstream. Upstream removed Audiobookshelf support. build.yml now gives
+manual runs `environment: release` (GitHub creates it in the fork on first
+use). The fork's macos-dmg upload keeps artifacts 14 days
+(`retention-days`), to save Actions storage; re-add it if a merge drops it.
+Not analyzed or tested locally (no Flutter in that sandbox).
+
+Previous sync: 2026-12-06, fork main at 485f6ec69 (330 commits), merged
 into `aether-fel` as 508253a6e (rollback point before it: a04896c5a), no engine
 change (still 22179bb). One conflict in `audio_preferences_screen.dart`: kept
 the fork's macOS Height channels switch and upstream's new audio delay sliders.
@@ -298,8 +310,9 @@ The fork's "Deploy Web To GitHub Pages" workflow is disabled (no Pages site).
   profile (it advertises Dolby Vision and HDR only when `NSScreen` EDR headroom
   is above 1.0; see `AetherVideoChannel.swift`). A Plex transcode loses Dolby
   Vision and Atmos. Worth confirming from a playback log.
-- Library order is now saved for Plex too, but `PlexUserViewsApi.getUserViews`
-  does not apply `orderedViews`, so reordering still has no visible effect.
+- Library order for Plex: upstream's `PlexUserViewsApi.getUserViews` now
+  applies `orderedViews` (already in the 2026-12-06 sync). Not yet confirmed
+  by the owner.
 - Search-index entries for the two new settings
   (`lib/ui/screens/settings/panel/settings_search_index.dart`) and other
   languages' strings were not added.

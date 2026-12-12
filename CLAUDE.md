@@ -52,6 +52,7 @@ manual runs `environment: release` (GitHub creates it in the fork on first
 use). The fork's macos-dmg upload keeps artifacts 14 days
 (`retention-days`), to save Actions storage; re-add it if a merge drops it.
 Not analyzed or tested locally (no Flutter in that sandbox).
+DMG run 48987309553 passed (artifact expires 2026-12-26, so retention works).
 
 Previous sync: 2026-12-06, fork main at 485f6ec69 (330 commits), merged
 into `aether-fel` as 508253a6e (rollback point before it: a04896c5a), no engine

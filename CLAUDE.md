@@ -57,7 +57,7 @@ channel reads them; the E key (FEL A/B) is added to
 `MacPlayerViewController.letterDown` with a toast, since that player handles
 keys natively. Keep both paths in step on future merges. `flutter analyze
 lib test` 0 errors (Flutter 3.47.9); test/playback + Seerr swap (1552) and
-Plex (105) passed.
+Plex (105) passed. DMG run 50394144831 passed (Swift compiled with the fix).
 
 Previous sync: 2026-12-12, fork main fast-forwarded to 6d991284a (331
 commits, by `git push` because the sync-fork API is blocked from Claude's

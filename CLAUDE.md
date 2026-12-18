@@ -41,7 +41,25 @@ after pushing if a hook complains about unpushed commits.
    re-added remote reference from the .pbxproj, or the build stays on the old
    engine or fails to resolve. Check that the traits still compile.
 
-Last upstream sync: 2026-12-12, fork main fast-forwarded to 6d991284a (331
+Last upstream sync: 2026-12-18, fork main at 37c44e8f0 (313 commits, owner
+clicked Sync fork; upstream 3.2.0), merged into `aether-fel` as 932ddbca7
+(rollback point before it: 23222f115), no engine change (still 22179bb).
+One conflict: `lib/l10n/app_en.arb`, which upstream reformatted to 4-space
+indentation; took upstream's and re-added the fork's nine macOS strings.
+**Upstream added a native Mac player** (574cf6563: `macos/Runner/Playback/
+MacPlayer*.swift`, driven by `NativeApplePlayerBackend` over
+`moonfin/native_apple_player_control` and `NativeApplePlayerChannel.swift`)
+and made it the default (`UserPreferences.applePlayerUi` = native). It wraps
+the same `AetherPlayerWrapper`, but its `setSource` did not pass the fork's
+settings, so they were silently off. Fixed in aa2759a43: the backend sends
+`heightChannels`, `composeDolbyVision`, `dualLayerDolbyVision` and the
+channel reads them; the E key (FEL A/B) is added to
+`MacPlayerViewController.letterDown` with a toast, since that player handles
+keys natively. Keep both paths in step on future merges. `flutter analyze
+lib test` 0 errors (Flutter 3.47.9); test/playback + Seerr swap (1552) and
+Plex (105) passed.
+
+Previous sync: 2026-12-12, fork main fast-forwarded to 6d991284a (331
 commits, by `git push` because the sync-fork API is blocked from Claude's
 sandbox), merged into `aether-fel` as 15a14efab (rollback point before it:
 eb3fbe8e9) with no conflicts and no engine change (still 22179bb). Upstream
@@ -182,7 +200,8 @@ left off by the owner's choice.
 
 `flutter pub get` regenerates `lib/l10n/app_localizations*.dart` with the
 fork's strings. Do not commit those: CI regenerates them, and committing them
-would make every upstream localization update conflict. Flutter 3.47.2 can be
+would make every upstream localization update conflict. Flutter (the version in
+build.yml's `FLUTTER_VERSION`) can be
 cloned into the scratchpad to run `flutter analyze` and the package tests.
 The fork's "Deploy Web To GitHub Pages" workflow is disabled (no Pages site).
 

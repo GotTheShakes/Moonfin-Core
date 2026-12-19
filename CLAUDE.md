@@ -204,6 +204,13 @@ would make every upstream localization update conflict. Flutter (the version in
 build.yml's `FLUTTER_VERSION`) can be
 cloned into the scratchpad to run `flutter analyze` and the package tests.
 The fork's "Deploy Web To GitHub Pages" workflow is disabled (no Pages site).
+Since 2026-12-19 every workflow except **Build All Platforms** is disabled in
+the fork (Actions tab state, kept across Sync fork; done with
+`gh api -X PUT .../actions/workflows/<file>/disable`, which the sandbox
+allows). Upstream's hourly `release-watch.yml` fails in the fork because it
+flags turned-off workflows, and Checks filled the storage with Android and
+Windows caches. A new upstream workflow arrives active: disable it after a
+sync unless the DMG build needs it.
 
 ## Done so far (see docs/macos-atmos-and-dolby-vision.md)
 
